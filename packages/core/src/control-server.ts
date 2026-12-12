@@ -4,8 +4,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { configureClientMcpFiles, sanitizeLaptopId } from "./autoconfig.js";
-import { detectInstalledClis } from "./cli-adapters.js";
+import { configureClientMcpFiles, mapCodingAppToIde, sanitizeLaptopId } from "./autoconfig.js";
+import { detectInstalledClis, detectInstalledCodingApps, launchCodingApp, mapCodingAppToCli } from "./cli-adapters.js";
 import { startDiscoveryResponder, scanLanHubs, type DiscoveryHandle } from "./discovery.js";
 import { detectGhUser, runDoctor } from "./doctor.js";
 import { createGitHubRepo, fetchGitHubReadme, listUserGitHubRepos } from "./github.js";
@@ -21,6 +21,8 @@ import {
   type ActiveTunnel
 } from "./tunnels.js";
 import type {
+  CodingAppId,
+  ExternalIdeId,
   HostStartOptions,
   RunnerLogEntry,
   WorkerJoinOptions
@@ -360,8 +362,13 @@ export async function startControlServer(cfg: ControlServerConfig) {
           port: hostHub!.port
         }));
 
-        // Hybrid Orchestrator Setup
-        if (opts.externalIdes && opts.externalIdes.length > 0 && opts.localRepoPath) {
+        // Hybrid Orchestrator Setup (Antigravity, Kiro Crew, Codex, Claude Code, Cursor)
+        const ides = new Set<ExternalIdeId>(opts.externalIdes ?? ["antigravity", "kiro", "codex", "claude"]);
+        if (opts.primaryCodingApp) {
+          ides.add(mapCodingAppToIde(opts.primaryCodingApp));
+        }
+        const hostWorkspace = opts.localRepoPath || process.cwd();
+        if (ides.size > 0) {
           configureClientMcpFiles({
             hubUrl: hostHub.reachableUrl,
             token: hostHub.adminToken,
@@ -372,9 +379,13 @@ export async function startControlServer(cfg: ControlServerConfig) {
               allowed_paths: ["**"]
             },
             coreEntryPath: cfg.coreEntryPath,
-            repoDir: opts.localRepoPath,
-            ides: opts.externalIdes
+            repoDir: hostWorkspace,
+            ides: Array.from(ides)
           });
+        }
+
+        if (opts.openCodingAppOnLaunch && opts.primaryCodingApp) {
+          launchCodingApp(opts.primaryCodingApp, hostWorkspace);
         }
 
         if (opts.orchestratorCli?.enabled && opts.orchestratorCli.autoStart) {
@@ -452,8 +463,17 @@ export async function startControlServer(cfg: ControlServerConfig) {
           workerState.hubUrl = effectiveHubUrl;
         }
 
-        const [clis, gh] = await Promise.all([detectInstalledClis(false), detectGhUser()]);
-        const detectedClis = clis.filter((c) => c.installed).map((c) => c.id);
+        const [apps, clis, gh] = await Promise.all([
+          Promise.resolve(detectInstalledCodingApps()),
+          detectInstalledClis(false),
+          detectGhUser()
+        ]);
+        const detectedTools = Array.from(
+          new Set([
+            ...apps.filter((a) => a.appInstalled || a.cliInstalled).map((a) => a.id),
+            ...clis.filter((c) => c.installed).map((c) => c.id)
+          ])
+        );
         const laptopId = sanitizeLaptopId(os.hostname());
 
         const pairResp = await fetch(`${effectiveHubUrl}/api/pair/request`, {
@@ -467,7 +487,7 @@ export async function startControlServer(cfg: ControlServerConfig) {
             cpus: os.cpus().length,
             total_ram_mb: Math.round(os.totalmem() / 1048576),
             free_ram_mb: Math.round(os.freemem() / 1048576),
-            detected_clis: detectedClis,
+            detected_clis: detectedTools,
             github_login: gh.user,
             preferred_role: opts.preferredRole,
             pin: opts.pin
@@ -514,6 +534,11 @@ export async function startControlServer(cfg: ControlServerConfig) {
             repoUrl: grant.repo_url || decoded.repo || null
           };
 
+          const executionMode = opts.executionMode || "coding-app";
+          const mappedAppCli = opts.codingApp ? mapCodingAppToCli(opts.codingApp) : null;
+          const resolvedAdapter =
+            executionMode === "coding-app" && mappedAppCli ? mappedAppCli : opts.cliAdapter;
+
           workerRunner = new SwarmWorkerRunner({
             hubUrl: effectiveHubUrl,
             workerToken: grant.worker_token,
@@ -524,7 +549,10 @@ export async function startControlServer(cfg: ControlServerConfig) {
             allowedPaths: grant.allowed_paths,
             repoUrl: grant.repo_url || decoded.repo || "",
             workDir: expandHomePath(opts.workDir),
-            cliAdapter: opts.cliAdapter,
+            executionMode,
+            codingApp: opts.codingApp,
+            autoRunWithAppCli: opts.autoRunWithAppCli ?? true,
+            cliAdapter: resolvedAdapter,
             customCliCommand: opts.customCliCommand,
             defaultModel: opts.model,
             coreEntryPath: cfg.coreEntryPath,
@@ -631,6 +659,38 @@ export async function startControlServer(cfg: ControlServerConfig) {
       if (pathname === "/control/worker/stop" && req.method === "POST") {
         await stopWorker();
         sendJson(res, 200, { ok: true, state: buildControlSnapshot() });
+        return;
+      }
+
+      if (pathname === "/control/app/launch" && req.method === "POST") {
+        const body = await readJsonBody<{ appId: CodingAppId; workspaceDir?: string }>(req);
+        const ide = mapCodingAppToIde(body.appId);
+        let targetDir = body.workspaceDir ? expandHomePath(body.workspaceDir) : "";
+
+        if (hostHub) {
+          targetDir = targetDir || hostConfig?.localRepoPath || process.cwd();
+          configureClientMcpFiles({
+            hubUrl: hostHub.reachableUrl,
+            token: hostHub.adminToken,
+            assignment: {
+              laptop_id: sanitizeLaptopId("host"),
+              agent_id: "orchestrator-host",
+              role: "orchestrator",
+              allowed_paths: ["**"]
+            },
+            coreEntryPath: cfg.coreEntryPath,
+            repoDir: targetDir,
+            ides: [ide]
+          });
+        } else if (workerRunner) {
+          const wSnap = workerRunner.getSnapshot();
+          targetDir = targetDir || wSnap.repoDir;
+        } else {
+          targetDir = targetDir || process.cwd();
+        }
+
+        const result = launchCodingApp(body.appId, targetDir);
+        sendJson(res, 200, { ...result, ok: true, appLaunched: result.ok, workspaceDir: targetDir });
         return;
       }
 

@@ -9,10 +9,12 @@ import {
 import { controlApi, pickFolderNative } from "../lib/api";
 import type {
   CliAdapterId,
+  CodingAppId,
   ControlSnapshot,
   DiscoveredHub,
   DoctorReport,
-  SshTunnelConfig
+  SshTunnelConfig,
+  WorkerExecutionMode
 } from "../lib/types";
 
 interface JoinPageProps {
@@ -46,7 +48,14 @@ export function JoinPage({
   });
 
   const installedClis = doctor?.installedClis.filter((c) => c.installed) || [];
-  const [cliAdapter, setCliAdapter] = useState<CliAdapterId>(installedClis[0]?.id || "claude");
+  const installedApps = doctor?.installedApps || [];
+  const firstReadyApp =
+    installedApps.find((a) => a.primary && (a.appInstalled || a.cliInstalled))?.id || "antigravity";
+
+  const [executionMode, setExecutionMode] = useState<WorkerExecutionMode>("coding-app");
+  const [codingApp, setCodingApp] = useState<CodingAppId>(firstReadyApp);
+  const [autoRunWithAppCli, setAutoRunWithAppCli] = useState(true);
+  const [cliAdapter, setCliAdapter] = useState<CliAdapterId>(installedClis[0]?.id || "agy");
   const [customCliCommand, setCustomCliCommand] = useState("");
   const [model, setModel] = useState("");
   const [workDir, setWorkDir] = useState("~/swarmhub-work");
@@ -94,6 +103,9 @@ export function JoinPage({
         inviteCode: inviteCode.trim(),
         sshLocalConfig: useSshTunnel ? sshConfig : undefined,
         workDir: workDir.trim() || "~/swarmhub-work",
+        executionMode,
+        codingApp: executionMode === "coding-app" ? codingApp : undefined,
+        autoRunWithAppCli: executionMode === "coding-app" ? autoRunWithAppCli : undefined,
         cliAdapter,
         customCliCommand: cliAdapter === "custom" ? customCliCommand : undefined,
         model: model.trim() || undefined,
@@ -332,24 +344,81 @@ export function JoinPage({
           </div>
 
           <AppleRow
-            label="AI Coding CLI"
+            label="Execution Mode"
+            subtitle="Use an AI Coding App (MCP + optional auto-CLI) or a pure Headless CLI"
             trailing={
-              <select
-                value={cliAdapter}
-                onChange={(e) => setCliAdapter(e.target.value as CliAdapterId)}
-                className="apple-select w-52"
-              >
-                {(doctor?.installedClis || []).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} {c.installed ? "(installed)" : "(missing)"}
-                  </option>
-                ))}
-                <option value="custom">Custom Command</option>
-              </select>
+              <AppleSegmentedControl<WorkerExecutionMode>
+                ariaLabel="Worker Execution Mode"
+                value={executionMode}
+                onChange={setExecutionMode}
+                options={[
+                  { value: "coding-app", label: "AI Coding App" },
+                  { value: "headless-cli", label: "Headless CLI" }
+                ]}
+              />
             }
           />
 
-          {cliAdapter === "custom" && (
+          {executionMode === "coding-app" ? (
+            <>
+              <AppleRow
+                label="AI Coding App"
+                trailing={
+                  <select
+                    value={codingApp}
+                    onChange={(e) => setCodingApp(e.target.value as CodingAppId)}
+                    className="apple-select w-56"
+                  >
+                    {(installedApps.length > 0
+                      ? installedApps
+                      : [
+                          { id: "antigravity" as const, name: "Antigravity", appInstalled: false, cliInstalled: false },
+                          { id: "kiro-crew" as const, name: "Kiro Crew", appInstalled: false, cliInstalled: false },
+                          { id: "codex" as const, name: "Codex", appInstalled: false, cliInstalled: false },
+                          { id: "claude-code" as const, name: "Claude Code", appInstalled: false, cliInstalled: false },
+                          { id: "cursor" as const, name: "Cursor", appInstalled: false, cliInstalled: false }
+                        ]
+                    ).map((app) => (
+                      <option key={app.id} value={app.id}>
+                        {app.name} {app.appInstalled || app.cliInstalled ? "(detected)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                }
+              />
+              <AppleRow
+                label="Auto-Run Jobs via App CLI"
+                subtitle="Automatically executes signed jobs using the app's CLI while keeping MCP configured for the GUI app"
+                trailing={
+                  <AppleSwitch
+                    checked={autoRunWithAppCli}
+                    onChange={setAutoRunWithAppCli}
+                    ariaLabel="Auto-Run Jobs via App CLI"
+                  />
+                }
+              />
+            </>
+          ) : (
+            <AppleRow
+              label="CLI Runner"
+              trailing={
+                <select
+                  value={cliAdapter}
+                  onChange={(e) => setCliAdapter(e.target.value as CliAdapterId)}
+                  className="apple-select w-56"
+                >
+                  {(doctor?.installedClis || []).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} {c.installed ? "(installed)" : "(missing)"}
+                    </option>
+                  ))}
+                  <option value="custom">Custom Command</option>
+                </select>
+              }
+            />
+          )}
+
+          {executionMode === "headless-cli" && cliAdapter === "custom" && (
             <AppleRow
               label="Custom CLI Command"
               trailing={

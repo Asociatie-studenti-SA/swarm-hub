@@ -16,7 +16,7 @@ import {
 import { createSwarmMcpServer } from "./mcp.js";
 import { OrchestratorController } from "./orchestrator.js";
 import { encodeInviteCode, generatePin, generateSecret, timingSafeMatch } from "./pairing.js";
-import { scaffoldRepoBriefFiles } from "./pipeline.js";
+import { buildOrchestratorBootstrapPrompt, scaffoldRepoBriefFiles } from "./pipeline.js";
 import { SwarmEngine } from "./swarm.js";
 import type { DefaultAgentContext } from "./tools/agents.js";
 import { detectNetworkInterfaces } from "./tunnels.js";
@@ -691,6 +691,22 @@ export async function startHubServer(
 
       if (pathname === "/api/orchestrator/status" && req.method === "GET") {
         sendJson(res, 200, { ok: true, orchestrator_cli: orchestrator.getCliState() });
+        return;
+      }
+
+      if (pathname === "/api/orchestrator/prompt" && req.method === "GET") {
+        const stored = swarm.getPipelineSession();
+        const prompt = stored
+          ? buildOrchestratorBootstrapPrompt({
+              sessionName: stored.session_name,
+              repoUrl: stored.repo_url,
+              readmeContent: stored.readme_content,
+              projectDescription: stored.project_description,
+              pipeline: stored.config,
+              hubUrl: reachableUrl
+            })
+          : "You are the SwarmHub Lead Orchestrator. Call register_agent(role='orchestrator') and get_swarm_status().";
+        sendJson(res, 200, { ok: true, prompt });
         return;
       }
 

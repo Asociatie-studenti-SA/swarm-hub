@@ -10,7 +10,7 @@ import { configureClientMcpFiles } from "./autoconfig.js";
 import { buildCliInvocation } from "./cli-adapters.js";
 import { verifyJobSignature } from "./pairing.js";
 import { expandHomePath } from "./paths.js";
-import type { CliAdapterId, RunnerLogEntry } from "./types.js";
+import type { CliAdapterId, CodingAppId, RunnerLogEntry, WorkerExecutionMode } from "./types.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -24,6 +24,9 @@ export interface WorkerRunnerConfig {
   allowedPaths: string[];
   repoUrl: string;
   workDir: string;
+  executionMode?: WorkerExecutionMode;
+  codingApp?: CodingAppId;
+  autoRunWithAppCli?: boolean;
   cliAdapter: CliAdapterId;
   customCliCommand?: string;
   defaultModel?: string;
@@ -52,6 +55,9 @@ export interface WorkerRunnerSnapshot {
   laptopId: string;
   role: string;
   repoDir: string;
+  executionMode: WorkerExecutionMode;
+  codingApp: CodingAppId | null;
+  autoRunWithAppCli: boolean;
   cliAdapter: CliAdapterId;
   reserveRamMb: number;
   slotRamMb: number;
@@ -176,6 +182,9 @@ export class SwarmWorkerRunner extends EventEmitter {
       laptopId: this.cfg.laptopId,
       role: this.cfg.role,
       repoDir: this.repoDir,
+      executionMode: this.cfg.executionMode || "coding-app",
+      codingApp: this.cfg.codingApp || null,
+      autoRunWithAppCli: this.cfg.autoRunWithAppCli ?? true,
       cliAdapter: this.cfg.cliAdapter,
       reserveRamMb: this.reserveRamMb,
       slotRamMb: this.slotRamMb,
@@ -595,6 +604,16 @@ export class SwarmWorkerRunner extends EventEmitter {
             continue;
           }
 
+          if (this.cfg.executionMode === "coding-app" && this.cfg.autoRunWithAppCli === false) {
+            this.pushLog(
+              0,
+              jobId,
+              "system",
+              `New task prompt queued for ${this.cfg.codingApp || "Coding App"} (interactive MCP mode): ${job.prompt.split(/\r?\n/)[0]}`
+            );
+            continue;
+          }
+
           this.handled.add(`seen-${this.cfg.agentId}--s${freeSlot}`);
           this.saveHandled();
           void this.runJob(m.from_agent_id, job, jobId, freeSlot);
@@ -615,12 +634,31 @@ export class SwarmWorkerRunner extends EventEmitter {
     if (this.running) return;
     await this.ensureRepoSynced();
 
+    // Always configure MCP for Antigravity, Kiro Crew, Codex, and Claude Code in the worker repo
+    configureClientMcpFiles({
+      hubUrl: this.cfg.hubUrl,
+      token: this.cfg.workerToken,
+      assignment: {
+        laptop_id: this.cfg.laptopId,
+        agent_id: this.cfg.agentId,
+        role: this.cfg.role,
+        allowed_paths: this.cfg.allowedPaths
+      },
+      coreEntryPath: this.cfg.coreEntryPath,
+      repoDir: this.repoDir,
+      ides: ["antigravity", "kiro", "codex", "claude", "cursor"]
+    });
+
     await this.callTool("register_agent", {
       agent_id: this.cfg.agentId,
       laptop_id: this.cfg.laptopId,
       role: this.cfg.role,
       allowed_paths: this.cfg.allowedPaths,
-      capabilities: [this.cfg.cliAdapter, "swarm-runner-v2"],
+      capabilities: [
+        ...(this.cfg.codingApp ? [this.cfg.codingApp] : []),
+        this.cfg.cliAdapter,
+        "swarm-runner-v2"
+      ],
       max_concurrent_tasks: this.getEffectiveMaxSlots()
     });
 

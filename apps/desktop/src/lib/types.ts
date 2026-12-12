@@ -2,8 +2,21 @@ export type ConnectivityMode = "lan" | "cloudflare" | "ssh-reverse" | "tailscale
 export type ApprovalPolicy = "manual" | "pin" | "github-collaborator";
 export type PipelinePreset = "full-swarm" | "fast-mode" | "review-only" | "custom";
 export type PipelineStageId = "spec" | "plan" | "build" | "review" | "merge";
-export type CliAdapterId = "kiro-cli" | "claude" | "codex" | "gemini" | "cursor-agent" | "opencode" | "custom";
-export type ExternalIdeId = "kiro" | "claude" | "cursor" | "antigravity" | "codex";
+export type CliAdapterId =
+  | "agy"
+  | "kiro-cli"
+  | "codex"
+  | "claude"
+  | "gemini"
+  | "cursor-agent"
+  | "opencode"
+  | "custom";
+
+export type CodingAppId = "antigravity" | "kiro-crew" | "codex" | "claude-code" | "cursor";
+
+export type WorkerExecutionMode = "coding-app" | "headless-cli";
+
+export type ExternalIdeId = "antigravity" | "kiro" | "codex" | "claude" | "cursor";
 
 export interface PipelineStageConfig {
   id: PipelineStageId;
@@ -39,11 +52,24 @@ export interface SshTunnelConfig {
 export interface DoctorCheckItem {
   id: string;
   label: string;
-  category: "core" | "network" | "ai-cli";
+  category: "core" | "coding-app" | "ai-cli" | "network";
   status: "ok" | "warn" | "missing";
   version: string | null;
   detail: string;
   fixHint: string | null;
+}
+
+export interface CodingAppCheckResult {
+  id: CodingAppId;
+  name: string;
+  primary: boolean;
+  appInstalled: boolean;
+  appPath: string | null;
+  cliAdapter: CliAdapterId | null;
+  cliInstalled: boolean;
+  cliPath: string | null;
+  mcpConfigPath: string;
+  launchHint: string;
 }
 
 export interface CliCheckResult {
@@ -65,6 +91,7 @@ export interface DoctorReport {
   freeRamMb: number;
   githubUser: string | null;
   checks: DoctorCheckItem[];
+  installedApps: CodingAppCheckResult[];
   installedClis: CliCheckResult[];
   readyForHost: boolean;
   readyForWorker: boolean;
@@ -261,6 +288,9 @@ export interface WorkerRunnerSnapshot {
   laptopId: string;
   role: string;
   repoDir: string;
+  executionMode: WorkerExecutionMode;
+  codingApp: CodingAppId | null;
+  autoRunWithAppCli: boolean;
   cliAdapter: CliAdapterId;
   reserveRamMb: number;
   slotRamMb: number;

@@ -1,5 +1,8 @@
 import { execFileSync, spawn } from "node:child_process";
-import type { CliAdapterId, CliCheckResult } from "./types.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { CliAdapterId, CliCheckResult, CodingAppCheckResult, CodingAppId } from "./types.js";
 
 export interface CliInvocation {
   cmd: string;
@@ -19,6 +22,13 @@ export function whichCmd(cmd: string): string {
   } catch {
     return "";
   }
+}
+
+function findFirstExistingPath(candidates: string[]): string {
+  for (const p of candidates) {
+    if (p && fs.existsSync(p)) return p;
+  }
+  return "";
 }
 
 /**
@@ -83,10 +93,23 @@ interface AdapterSpec {
   buildArgs: (prompt: string, model?: string) => string[];
 }
 
+// Ordered: primary coding-app CLIs first (Antigravity, Kiro Crew, Codex, Claude Code), then other CLIs.
 const ADAPTER_SPECS: AdapterSpec[] = [
   {
+    id: "agy",
+    name: "Antigravity CLI (agy)",
+    bin: "agy",
+    defaultModels: ["gemini-2.5-pro", "claude-sonnet-4", "claude-opus-4"],
+    buildArgs: (prompt, model) => [
+      "-p",
+      "--dangerously-skip-permissions",
+      ...(model ? ["--model", model] : []),
+      prompt
+    ]
+  },
+  {
     id: "kiro-cli",
-    name: "Kiro CLI",
+    name: "Kiro Crew CLI (kiro-cli)",
     bin: "kiro-cli",
     defaultModels: ["claude-sonnet-4", "claude-opus-4", "claude-haiku"],
     buildArgs: (prompt, model) => [
@@ -98,26 +121,26 @@ const ADAPTER_SPECS: AdapterSpec[] = [
     ]
   },
   {
-    id: "claude",
-    name: "Claude Code CLI",
-    bin: "claude",
-    defaultModels: ["sonnet", "opus", "haiku"],
-    buildArgs: (prompt, model) => [
-      "-p",
-      "--dangerously-skip-permissions",
-      ...(model ? ["--model", model] : []),
-      prompt
-    ]
-  },
-  {
     id: "codex",
-    name: "OpenAI Codex CLI",
+    name: "Codex CLI (codex)",
     bin: "codex",
     defaultModels: ["o4-mini", "gpt-5", "codex-mini"],
     buildArgs: (prompt, model) => [
       "exec",
       "--full-auto",
       ...(model ? ["-m", model] : []),
+      prompt
+    ]
+  },
+  {
+    id: "claude",
+    name: "Claude Code CLI (claude)",
+    bin: "claude",
+    defaultModels: ["sonnet", "opus", "haiku"],
+    buildArgs: (prompt, model) => [
+      "-p",
+      "--dangerously-skip-permissions",
+      ...(model ? ["--model", model] : []),
       prompt
     ]
   },
@@ -188,6 +211,224 @@ export async function detectInstalledClis(probeVersions = true): Promise<CliChec
     })
   );
   return results;
+}
+
+export function mapCodingAppToCli(appId: CodingAppId): CliAdapterId | null {
+  switch (appId) {
+    case "antigravity":
+      return "agy";
+    case "kiro-crew":
+      return "kiro-cli";
+    case "codex":
+      return "codex";
+    case "claude-code":
+      return "claude";
+    case "cursor":
+      return "cursor-agent";
+    default:
+      return null;
+  }
+}
+
+export function detectInstalledCodingApps(): CodingAppCheckResult[] {
+  const home = os.homedir();
+  const localAppData = process.env.LOCALAPPDATA || path.join(home, "AppData", "Local");
+  const isWin = process.platform === "win32";
+
+  const agyPath = whichCmd("agy") || null;
+  const antigravityPath =
+    whichCmd("antigravity") ||
+    findFirstExistingPath(
+      isWin
+        ? [path.join(localAppData, "Programs", "Antigravity", "Antigravity.exe")]
+        : ["/snap/bin/antigravity", "/usr/bin/antigravity", "/usr/local/bin/antigravity"]
+    ) ||
+    null;
+
+  const kiroCliPath = whichCmd("kiro-cli") || null;
+  const kiroAppPath =
+    whichCmd("kiro") ||
+    findFirstExistingPath(
+      isWin
+        ? [path.join(localAppData, "Programs", "Kiro", "Kiro.exe")]
+        : ["/usr/bin/kiro", "/usr/local/bin/kiro", "/snap/bin/kiro"]
+    ) ||
+    null;
+
+  const codexPath = whichCmd("codex") || null;
+  const codexAppPath =
+    codexPath ||
+    findFirstExistingPath(
+      isWin
+        ? [path.join(localAppData, "Programs", "Codex", "Codex.exe")]
+        : ["/Applications/Codex.app", path.join(home, ".codex", "config.toml")]
+    ) ||
+    null;
+
+  const claudePath = whichCmd("claude") || null;
+  const claudeDirExists = fs.existsSync(path.join(home, ".claude"));
+
+  const cursorAgentPath = whichCmd("cursor-agent") || null;
+  const cursorAppPath =
+    whichCmd("cursor") ||
+    findFirstExistingPath(
+      isWin
+        ? [path.join(localAppData, "Programs", "cursor", "Cursor.exe")]
+        : ["/usr/bin/cursor", "/usr/local/bin/cursor"]
+    ) ||
+    null;
+
+  return [
+    {
+      id: "antigravity",
+      name: "Antigravity",
+      primary: true,
+      appInstalled: Boolean(antigravityPath || agyPath || fs.existsSync(path.join(home, ".gemini", "antigravity"))),
+      appPath: antigravityPath || agyPath,
+      cliAdapter: "agy",
+      cliInstalled: Boolean(agyPath),
+      cliPath: agyPath,
+      mcpConfigPath: path.join(home, ".gemini", "antigravity", "mcp_config.json"),
+      launchHint: antigravityPath ? `${antigravityPath} <workspace>` : "agy"
+    },
+    {
+      id: "kiro-crew",
+      name: "Kiro Crew",
+      primary: true,
+      appInstalled: Boolean(kiroAppPath || kiroCliPath || fs.existsSync(path.join(home, ".kiro"))),
+      appPath: kiroAppPath || kiroCliPath,
+      cliAdapter: "kiro-cli",
+      cliInstalled: Boolean(kiroCliPath),
+      cliPath: kiroCliPath,
+      mcpConfigPath: ".kiro/settings/mcp.json",
+      launchHint: kiroAppPath ? `${kiroAppPath} <workspace>` : "kiro-cli chat"
+    },
+    {
+      id: "codex",
+      name: "Codex",
+      primary: true,
+      appInstalled: Boolean(codexAppPath || fs.existsSync(path.join(home, ".codex"))),
+      appPath: codexAppPath,
+      cliAdapter: "codex",
+      cliInstalled: Boolean(codexPath),
+      cliPath: codexPath,
+      mcpConfigPath: path.join(home, ".codex", "config.toml"),
+      launchHint: "codex"
+    },
+    {
+      id: "claude-code",
+      name: "Claude Code",
+      primary: true,
+      appInstalled: Boolean(claudePath || claudeDirExists),
+      appPath: claudePath,
+      cliAdapter: "claude",
+      cliInstalled: Boolean(claudePath),
+      cliPath: claudePath,
+      mcpConfigPath: ".mcp.json",
+      launchHint: "claude"
+    },
+    {
+      id: "cursor",
+      name: "Cursor",
+      primary: false,
+      appInstalled: Boolean(cursorAppPath || cursorAgentPath),
+      appPath: cursorAppPath || cursorAgentPath,
+      cliAdapter: "cursor-agent",
+      cliInstalled: Boolean(cursorAgentPath),
+      cliPath: cursorAgentPath,
+      mcpConfigPath: ".cursor/mcp.json",
+      launchHint: cursorAppPath ? `${cursorAppPath} <workspace>` : "cursor-agent"
+    }
+  ];
+}
+
+function spawnDetached(cmd: string, args: string[], cwd: string): boolean {
+  try {
+    const useShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(cmd);
+    const child = spawn(cmd, args, {
+      cwd,
+      detached: true,
+      stdio: "ignore",
+      windowsHide: false,
+      shell: useShell
+    });
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function launchTerminalCmd(command: string, cwd: string): boolean {
+  if (process.platform === "win32") {
+    return spawnDetached("cmd", ["/c", "start", "cmd", "/k", command], cwd);
+  }
+  for (const term of ["x-terminal-emulator", "gnome-terminal", "konsole", "xterm"]) {
+    const bin = whichCmd(term);
+    if (!bin) continue;
+    const args =
+      term === "gnome-terminal"
+        ? ["--working-directory", cwd, "--", "bash", "-lc", `${command}; exec bash`]
+        : ["-e", "bash", "-lc", `cd "${cwd.replace(/"/g, '\\"')}" && ${command}; exec bash`];
+    if (spawnDetached(bin, args, cwd)) return true;
+  }
+  return false;
+}
+
+export function launchCodingApp(
+  appId: CodingAppId,
+  workspaceDir: string
+): { ok: boolean; launched: string; message: string } {
+  const cwd = fs.existsSync(workspaceDir) ? workspaceDir : os.homedir();
+  const apps = detectInstalledCodingApps();
+  const app = apps.find((a) => a.id === appId);
+
+  if (appId === "antigravity" || appId === "kiro-crew" || appId === "cursor") {
+    const guiBin =
+      appId === "antigravity"
+        ? whichCmd("antigravity") || app?.appPath
+        : appId === "kiro-crew"
+          ? whichCmd("kiro") || app?.appPath
+          : whichCmd("cursor") || app?.appPath;
+    if (guiBin && !guiBin.endsWith("config.toml")) {
+      const ok = spawnDetached(guiBin, [cwd], cwd);
+      if (ok) {
+        return {
+          ok: true,
+          launched: guiBin,
+          message: `Opened ${app?.name || appId} on ${cwd} (MCP configured).`
+        };
+      }
+    }
+    const cli = app?.cliPath;
+    if (cli && launchTerminalCmd(cli, cwd)) {
+      return {
+        ok: true,
+        launched: cli,
+        message: `Opened terminal running ${path.basename(cli)} in ${cwd}.`
+      };
+    }
+    return {
+      ok: false,
+      launched: "",
+      message: `${app?.name || appId} MCP config is written. Open ${cwd} manually in ${app?.name || appId}.`
+    };
+  }
+
+  // Codex or Claude Code: launch interactive terminal session in workspaceDir
+  const cliCmd = appId === "codex" ? whichCmd("codex") || "codex" : whichCmd("claude") || "claude";
+  if (launchTerminalCmd(cliCmd, cwd)) {
+    return {
+      ok: true,
+      launched: cliCmd,
+      message: `Opened terminal running ${path.basename(cliCmd)} in ${cwd} (MCP configured).`
+    };
+  }
+  return {
+    ok: false,
+    launched: "",
+    message: `MCP config is ready. Run \`${path.basename(cliCmd)}\` inside ${cwd}.`
+  };
 }
 
 export function buildCliInvocation(opts: {

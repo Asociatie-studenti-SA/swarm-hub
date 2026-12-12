@@ -49,14 +49,16 @@ export function DoctorDrawer({ open, doctor, loading, onRefresh, onClose }: Doct
             />
           </AppleSection>
 
-          {(["core", "network", "ai-cli"] as const).map((cat) => {
+          {(["core", "coding-app", "ai-cli", "network"] as const).map((cat) => {
             const items = doctor.checks.filter((c) => c.category === cat);
             const title =
               cat === "core"
                 ? "Core Toolchain"
-                : cat === "network"
-                  ? "Tunnel Utilities"
-                  : "Detected AI CLIs";
+                : cat === "coding-app"
+                  ? "AI Coding Apps"
+                  : cat === "ai-cli"
+                    ? "CLI Runners"
+                    : "Tunnel Utilities";
 
             return (
               <AppleSection key={cat} title={title}>

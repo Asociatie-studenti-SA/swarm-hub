@@ -18,6 +18,7 @@ import { AppleRow, AppleSection, AppleSheet, StatusDot } from "../components/app
 import { controlApi, openExternalUrl } from "../lib/api";
 import type {
   CliAdapterId,
+  CodingAppId,
   ControlSnapshot,
   DoctorReport,
   ExternalIdeId,
@@ -66,7 +67,7 @@ export function HostDashboard({
 
   // Orchestrator CLI & Decision Inbox
   const installedClis = doctor?.installedClis.filter((c) => c.installed) || [];
-  const [orchCli, setOrchCli] = useState<CliAdapterId>(installedClis[0]?.id || "claude");
+  const [orchCli, setOrchCli] = useState<CliAdapterId>(installedClis[0]?.id || "agy");
   const [orchModel, setOrchModel] = useState("");
   const [orchExtraPrompt, setOrchExtraPrompt] = useState("");
   const [decisionAnswers, setDecisionAnswers] = useState<Record<string, string>>({});
@@ -681,8 +682,68 @@ export function HostDashboard({
           {tab === "orchestrator" && (
             <div className="grid gap-6 lg:grid-cols-2">
               <div className="space-y-4">
+                <AppleSection title="Open in AI Coding App">
+                  <div className="apple-list-row apple-list-row--stack">
+                    <div className="text-[13px] text-[var(--label-2)]">
+                      Writes MCP configuration and opens your workspace directly in your preferred AI coding app.
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {(
+                        [
+                          { id: "antigravity", label: "Antigravity" },
+                          { id: "kiro-crew", label: "Kiro Crew" },
+                          { id: "codex", label: "Codex" },
+                          { id: "claude-code", label: "Claude Code" }
+                        ] as Array<{ id: CodingAppId; label: string }>
+                      ).map((app) => (
+                        <button
+                          key={app.id}
+                          type="button"
+                          onClick={() =>
+                            void runAction(async () => {
+                              const res = await controlApi.launchCodingApp(app.id);
+                              notify(res.message);
+                            })
+                          }
+                          className="apple-btn apple-btn--tinted"
+                        >
+                          Open {app.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="apple-list-row flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runAction(async () => {
+                          const ides: ExternalIdeId[] = ["antigravity", "kiro", "codex", "claude", "cursor"];
+                          const res = await controlApi.writeMcpConfigs(ides);
+                          notify(`Configured MCP for ${res.written.length} files.`);
+                        })
+                      }
+                      className="apple-btn apple-btn--neutral"
+                    >
+                      Sync All App MCP Configs
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runAction(async () => {
+                          const res = await controlApi.getOrchestratorPrompt();
+                          await navigator.clipboard.writeText(res.prompt);
+                          notify("Copied Orchestrator bootstrap prompt to clipboard.");
+                        })
+                      }
+                      className="apple-btn apple-btn--neutral"
+                    >
+                      Copy Orchestrator Prompt
+                    </button>
+                  </div>
+                </AppleSection>
+
                 <AppleSection
-                  title="In-App Orchestrator"
+                  title="Headless CLI Runner"
                   action={
                     <StatusDot
                       tone={host.orchestratorCli.running ? "ok" : "idle"}
@@ -696,13 +757,15 @@ export function HostDashboard({
                       <select
                         value={orchCli}
                         onChange={(e) => setOrchCli(e.target.value as CliAdapterId)}
-                        className="apple-select w-44"
+                        className="apple-select w-52"
                       >
-                        {["kiro-cli", "claude", "codex", "gemini", "cursor-agent", "opencode"].map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
+                        <option value="agy">Antigravity (agy)</option>
+                        <option value="kiro-cli">Kiro Crew (kiro-cli)</option>
+                        <option value="codex">Codex (codex)</option>
+                        <option value="claude">Claude Code (claude)</option>
+                        <option value="gemini">Gemini CLI</option>
+                        <option value="cursor-agent">Cursor Agent</option>
+                        <option value="opencode">OpenCode</option>
                       </select>
                     }
                   />
@@ -744,7 +807,7 @@ export function HostDashboard({
                         }
                         className="apple-btn apple-btn--prominent"
                       >
-                        Start Orchestrator
+                        Start Headless CLI
                       </button>
                     ) : (
                       <button
@@ -757,22 +820,9 @@ export function HostDashboard({
                         }
                         className="apple-btn apple-btn--destructive-fill"
                       >
-                        Stop Orchestrator
+                        Stop CLI
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void runAction(async () => {
-                          const ides: ExternalIdeId[] = ["kiro", "claude", "cursor", "antigravity"];
-                          const res = await controlApi.writeMcpConfigs(ides);
-                          notify(`Updated ${res.written.length} IDE MCP config files.`);
-                        })
-                      }
-                      className="apple-btn apple-btn--neutral"
-                    >
-                      Write IDE MCP Configs
-                    </button>
                   </div>
                 </AppleSection>
 

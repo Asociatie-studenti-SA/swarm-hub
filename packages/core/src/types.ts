@@ -17,15 +17,20 @@ export type PipelinePreset = "full-swarm" | "fast-mode" | "review-only" | "custo
 export type PipelineStageId = "spec" | "plan" | "build" | "review" | "merge";
 
 export type CliAdapterId =
+  | "agy"
   | "kiro-cli"
-  | "claude"
   | "codex"
+  | "claude"
   | "gemini"
   | "cursor-agent"
   | "opencode"
   | "custom";
 
-export type ExternalIdeId = "kiro" | "claude" | "cursor" | "antigravity" | "codex";
+export type CodingAppId = "antigravity" | "kiro-crew" | "codex" | "claude-code" | "cursor";
+
+export type WorkerExecutionMode = "coding-app" | "headless-cli";
+
+export type ExternalIdeId = "antigravity" | "kiro" | "codex" | "claude" | "cursor";
 
 export interface AgentRecord {
   agent_id: string;
@@ -293,10 +298,23 @@ export interface CliCheckResult {
   models: string[];
 }
 
+export interface CodingAppCheckResult {
+  id: CodingAppId;
+  name: string;
+  primary: boolean;
+  appInstalled: boolean;
+  appPath: string | null;
+  cliAdapter: CliAdapterId | null;
+  cliInstalled: boolean;
+  cliPath: string | null;
+  mcpConfigPath: string;
+  launchHint: string;
+}
+
 export interface DoctorCheckItem {
   id: string;
   label: string;
-  category: "core" | "network" | "ai-cli";
+  category: "core" | "coding-app" | "ai-cli" | "network";
   status: "ok" | "warn" | "missing";
   version: string | null;
   detail: string;
@@ -313,6 +331,7 @@ export interface DoctorReport {
   freeRamMb: number;
   githubUser: string | null;
   checks: DoctorCheckItem[];
+  installedApps: CodingAppCheckResult[];
   installedClis: CliCheckResult[];
   readyForHost: boolean;
   readyForWorker: boolean;
@@ -367,6 +386,8 @@ export interface HostStartOptions {
   approvalPolicy: ApprovalPolicy;
   pin?: string;
   githubToken?: string;
+  primaryCodingApp?: CodingAppId;
+  openCodingAppOnLaunch?: boolean;
   externalIdes?: ExternalIdeId[];
   orchestratorCli?: {
     enabled: boolean;
@@ -382,6 +403,9 @@ export interface WorkerJoinOptions {
   inviteCode?: string;
   sshLocalConfig?: SshTunnelConfig;
   workDir: string;
+  executionMode?: WorkerExecutionMode;
+  codingApp?: CodingAppId;
+  autoRunWithAppCli?: boolean;
   cliAdapter: CliAdapterId;
   customCliCommand?: string;
   model?: string;

@@ -1,6 +1,7 @@
 import type {
   ApprovalPolicy,
   CliAdapterId,
+  CodingAppId,
   ConnectivityMode,
   ControlSnapshot,
   DiscoveredHub,
@@ -11,7 +12,8 @@ import type {
   PipelineConfig,
   PullRequestSummary,
   RunnerLogEntry,
-  SshTunnelConfig
+  SshTunnelConfig,
+  WorkerExecutionMode
 } from "./types";
 
 interface ControlConn {
@@ -123,6 +125,8 @@ export const controlApi = {
     approvalPolicy: ApprovalPolicy;
     pin?: string;
     githubToken?: string;
+    primaryCodingApp?: CodingAppId;
+    openCodingAppOnLaunch?: boolean;
     externalIdes?: ExternalIdeId[];
     orchestratorCli?: {
       enabled: boolean;
@@ -142,6 +146,9 @@ export const controlApi = {
     inviteCode: string;
     sshLocalConfig?: SshTunnelConfig;
     workDir: string;
+    executionMode?: WorkerExecutionMode;
+    codingApp?: CodingAppId;
+    autoRunWithAppCli?: boolean;
     cliAdapter: CliAdapterId;
     customCliCommand?: string;
     model?: string;
@@ -153,6 +160,11 @@ export const controlApi = {
     apiFetch<{ ok: true; state: ControlSnapshot }>("/control/worker/join", {
       method: "POST",
       body: JSON.stringify(body)
+    }),
+  launchCodingApp: (appId: CodingAppId, workspaceDir?: string) =>
+    apiFetch<{ ok: boolean; appLaunched: boolean; message: string; workspaceDir: string }>("/control/app/launch", {
+      method: "POST",
+      body: JSON.stringify({ appId, workspaceDir })
     }),
   updateWorkerSettings: (body: { reserveRamMb?: number; maxSlots?: number | "auto"; paused?: boolean }) =>
     apiFetch<{ ok: true }>("/control/worker/settings", {
@@ -251,7 +263,9 @@ export const controlApi = {
     apiFetch<{ ok: true; written: string[] }>("/control/host/api/orchestrator/mcp-config", {
       method: "POST",
       body: JSON.stringify({ ides })
-    })
+    }),
+  getOrchestratorPrompt: () =>
+    apiFetch<{ ok: true; prompt: string }>("/control/host/api/orchestrator/prompt")
 };
 
 export async function subscribeControlEvents(handlers: {

@@ -1,8 +1,9 @@
+import { useState } from "react";
 import { TerminalFeed } from "../components/TerminalFeed";
 import { TopBar } from "../components/TopBar";
 import { AppleRow, AppleSection, StatusDot } from "../components/apple/Primitives";
 import { controlApi } from "../lib/api";
-import type { ControlSnapshot, DoctorReport, RunnerLogEntry } from "../lib/types";
+import type { CodingAppId, ControlSnapshot, DoctorReport, RunnerLogEntry } from "../lib/types";
 
 interface WorkerDashboardProps {
   worker: NonNullable<ControlSnapshot["worker"]>;
@@ -21,9 +22,17 @@ export function WorkerDashboard({
 }: WorkerDashboardProps) {
   const runner = worker.runner;
   const logs = liveLogs.length > 0 ? liveLogs : worker.logs;
+  const [appNotice, setAppNotice] = useState<string | null>(null);
 
   const updateSettings = (patch: { reserveRamMb?: number; maxSlots?: number | "auto"; paused?: boolean }) => {
     void controlApi.updateWorkerSettings(patch).catch(() => {});
+  };
+
+  const openApp = (appId: CodingAppId) => {
+    void controlApi
+      .launchCodingApp(appId, runner?.repoDir)
+      .then((res) => setAppNotice(res.message))
+      .catch((err) => setAppNotice(err instanceof Error ? err.message : String(err)));
   };
 
   const freeRamMb = runner?.freeRamMb ?? 0;
@@ -94,9 +103,38 @@ export function WorkerDashboard({
             trailing={<code className="text-[12px] text-[var(--label-2)]">{runner?.repoDir || "..."}</code>}
           />
           <AppleRow
-            label="AI CLI Adapter"
-            trailing={<code className="text-[12px] text-[var(--accent-text)]">{runner?.cliAdapter || "..."}</code>}
+            label="Execution Mode"
+            trailing={
+              <code className="text-[12px] text-[var(--accent-text)]">
+                {runner?.executionMode === "coding-app"
+                  ? `${runner.codingApp || "Coding App"}${runner.autoRunWithAppCli ? ` + ${runner.cliAdapter}` : " (MCP interactive)"}`
+                  : runner?.cliAdapter || "..."}
+              </code>
+            }
           />
+          <div className="apple-list-row apple-list-row--stack">
+            <div className="text-[13px] font-medium text-[var(--label)]">Open Workspace in AI Coding App</div>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  { id: "antigravity", label: "Antigravity" },
+                  { id: "kiro-crew", label: "Kiro Crew" },
+                  { id: "codex", label: "Codex" },
+                  { id: "claude-code", label: "Claude Code" }
+                ] as Array<{ id: CodingAppId; label: string }>
+              ).map((app) => (
+                <button
+                  key={app.id}
+                  type="button"
+                  onClick={() => openApp(app.id)}
+                  className="apple-btn apple-btn--tinted"
+                >
+                  Open {app.label}
+                </button>
+              ))}
+            </div>
+            {appNotice && <div className="text-[12px] text-[var(--label-2)]">{appNotice}</div>}
+          </div>
           <div className="apple-list-row apple-list-row--stack">
             <div className="flex justify-between text-[13px]">
               <span className="font-medium text-[var(--label)]">System Memory</span>

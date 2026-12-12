@@ -12,6 +12,7 @@ import { controlApi, pickFolderNative } from "../lib/api";
 import type {
   ApprovalPolicy,
   CliAdapterId,
+  CodingAppId,
   ConnectivityMode,
   DoctorReport,
   ExternalIdeId,
@@ -30,11 +31,11 @@ interface CreateWizardProps {
 }
 
 const IDE_OPTIONS: Array<{ id: ExternalIdeId; label: string }> = [
-  { id: "kiro", label: "Kiro" },
-  { id: "claude", label: "Claude Code" },
-  { id: "cursor", label: "Cursor" },
   { id: "antigravity", label: "Antigravity" },
-  { id: "codex", label: "Codex" }
+  { id: "kiro", label: "Kiro Crew" },
+  { id: "codex", label: "Codex" },
+  { id: "claude", label: "Claude Code" },
+  { id: "cursor", label: "Cursor" }
 ];
 
 export function CreateWizard({
@@ -77,10 +78,17 @@ export function CreateWizard({
   const [approvalPolicy, setApprovalPolicy] = useState<ApprovalPolicy>("manual");
   const [customPin, setCustomPin] = useState("");
 
-  const [externalIdes, setExternalIdes] = useState<ExternalIdeId[]>(["kiro", "cursor", "claude", "antigravity"]);
+  const [primaryCodingApp, setPrimaryCodingApp] = useState<CodingAppId>("antigravity");
+  const [openCodingAppOnLaunch, setOpenCodingAppOnLaunch] = useState(false);
+  const [externalIdes, setExternalIdes] = useState<ExternalIdeId[]>([
+    "antigravity",
+    "kiro",
+    "codex",
+    "claude"
+  ]);
   const installedClis = doctor?.installedClis.filter((c) => c.installed) || [];
   const [orchCliEnabled, setOrchCliEnabled] = useState(false);
-  const [orchCliAdapter, setOrchCliAdapter] = useState<CliAdapterId>(installedClis[0]?.id || "claude");
+  const [orchCliAdapter, setOrchCliAdapter] = useState<CliAdapterId>(installedClis[0]?.id || "agy");
   const [orchCliModel, setOrchCliModel] = useState("");
   const [orchCustomCmd, setOrchCustomCmd] = useState("");
 
@@ -189,6 +197,8 @@ export function CreateWizard({
         tailscaleIp: connectivityMode === "tailscale" ? tailscaleIp : undefined,
         approvalPolicy,
         pin: approvalPolicy === "pin" && customPin.trim() ? customPin.trim() : undefined,
+        primaryCodingApp,
+        openCodingAppOnLaunch,
         externalIdes,
         orchestratorCli: orchCliEnabled
           ? {
@@ -517,9 +527,37 @@ export function CreateWizard({
           )}
         </AppleSection>
 
-        <AppleSection title="Orchestrator">
+        <AppleSection title="Orchestrator (AI Coding Apps &amp; CLIs)">
+          <AppleRow
+            label="Primary AI Coding App"
+            subtitle="Auto-configures MCP and seeds your session for this app"
+            trailing={
+              <AppleSegmentedControl<CodingAppId>
+                ariaLabel="Primary AI Coding App"
+                value={primaryCodingApp}
+                onChange={setPrimaryCodingApp}
+                options={[
+                  { value: "antigravity", label: "Antigravity" },
+                  { value: "kiro-crew", label: "Kiro Crew" },
+                  { value: "codex", label: "Codex" },
+                  { value: "claude-code", label: "Claude Code" }
+                ]}
+              />
+            }
+          />
+          <AppleRow
+            label="Open Coding App on Launch"
+            subtitle="Launches the selected AI Coding App on your workspace when Hub starts"
+            trailing={
+              <AppleSwitch
+                checked={openCodingAppOnLaunch}
+                onChange={setOpenCodingAppOnLaunch}
+                ariaLabel="Open Coding App on Launch"
+              />
+            }
+          />
           <div className="apple-list-row apple-list-row--stack">
-            <div className="text-[14px] font-medium text-[var(--label)]">External IDE MCP Configs</div>
+            <div className="text-[14px] font-medium text-[var(--label)]">Auto-Configure MCP for Apps</div>
             <div className="flex flex-wrap gap-2">
               {IDE_OPTIONS.map((ide) => {
                 const active = externalIdes.includes(ide.id);
@@ -539,13 +577,13 @@ export function CreateWizard({
           </div>
 
           <AppleRow
-            label="Launch In-App Orchestrator CLI"
-            subtitle="Starts a local AI CLI automatically with your brief and pipeline"
+            label="Auto-Launch Headless CLI"
+            subtitle="Optionally runs an in-app headless CLI agent instead of controlling via GUI app"
             trailing={
               <AppleSwitch
                 checked={orchCliEnabled}
                 onChange={setOrchCliEnabled}
-                ariaLabel="Launch In-App Orchestrator CLI"
+                ariaLabel="Auto-Launch Headless CLI"
               />
             }
           />
@@ -558,13 +596,16 @@ export function CreateWizard({
                   <select
                     value={orchCliAdapter}
                     onChange={(e) => setOrchCliAdapter(e.target.value as CliAdapterId)}
-                    className="apple-select w-48"
+                    className="apple-select w-52"
                   >
-                    {["kiro-cli", "claude", "codex", "gemini", "cursor-agent", "opencode", "custom"].map((id) => (
-                      <option key={id} value={id}>
-                        {id}
-                      </option>
-                    ))}
+                    <option value="agy">Antigravity (agy)</option>
+                    <option value="kiro-cli">Kiro Crew (kiro-cli)</option>
+                    <option value="codex">Codex (codex)</option>
+                    <option value="claude">Claude Code (claude)</option>
+                    <option value="gemini">Gemini CLI</option>
+                    <option value="cursor-agent">Cursor Agent</option>
+                    <option value="opencode">OpenCode</option>
+                    <option value="custom">Custom Command</option>
                   </select>
                 }
               />
