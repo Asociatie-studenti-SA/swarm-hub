@@ -8,7 +8,8 @@ import { configureClientMcpFiles, mapCodingAppToIde, sanitizeLaptopId } from "./
 import { detectInstalledClis, detectInstalledCodingApps, launchCodingApp, mapCodingAppToCli } from "./cli-adapters.js";
 import { startDiscoveryResponder, scanLanHubs, type DiscoveryHandle } from "./discovery.js";
 import { detectGhUser, runDoctor } from "./doctor.js";
-import { createGitHubRepo, fetchGitHubReadme, listUserGitHubRepos } from "./github.js";
+import { LocalGitWorktreeHelper } from "./git-local.js";
+import { fetchGitHubReadme, createGitHubRepo, listUserGitHubRepos } from "./github.js";
 import { decodeInviteCode, timingSafeMatch } from "./pairing.js";
 import { expandHomePath } from "./paths.js";
 import { SwarmWorkerRunner } from "./runner.js";
@@ -24,7 +25,12 @@ import type {
   CodingAppId,
   ExternalIdeId,
   HostStartOptions,
+  LocalCapabilitiesReport,
+  LocalWorktreeSummary,
+  OfflineStartOptions,
   RunnerLogEntry,
+  TaskDifficulty,
+  TaskPriority,
   WorkerJoinOptions
 } from "./types.js";
 
@@ -69,6 +75,12 @@ export async function startControlServer(cfg: ControlServerConfig) {
   let hostDiscovery: DiscoveryHandle | null = null;
   let hostTunnel: ActiveTunnel | null = null;
   let hostConfig: HostStartOptions | null = null;
+  let offlineConfig: OfflineStartOptions | null = null;
+  let offlineCapabilities: LocalCapabilitiesReport | null = null;
+  let offlineWorktrees: LocalWorktreeSummary[] = [];
+  let offlineBaseBranch = "main";
+  let offlineHeadSha = "";
+  let offlineRemoteUrl = "";
 
   let workerRunner: SwarmWorkerRunner | null = null;
   let workerTunnel: ActiveTunnel | null = null;
@@ -86,26 +98,100 @@ export async function startControlServer(cfg: ControlServerConfig) {
   const sseClients = new Set<http.ServerResponse>();
   let pushTimer: NodeJS.Timeout | null = null;
 
+  const buildOfflineWorktrees = async (): Promise<LocalWorktreeSummary[]> => {
+    if (!hostHub?.localGit || !hostHub.localPool) return [];
+    const { worktrees } = await hostHub.localGit.listWorktrees().catch(() => ({ worktrees: [] }));
+    const subagents = hostHub.localPool.listSubagents();
+    const tasks = hostHub.swarm.listTasks({ include_killed: false }).tasks;
+    const taskById = new Map(tasks.map((t) => [t.task_id, t]));
+    const taskByBranch = new Map(tasks.filter((t) => t.branch_name).map((t) => [t.branch_name!, t]));
+    const subByPath = new Map(subagents.map((s) => [path.resolve(s.worktree_path), s]));
+
+    const resolvedRepo = path.resolve(hostHub.localGit.repoPath);
+    const out: LocalWorktreeSummary[] = [];
+    for (const wt of worktrees) {
+      const absWt = path.resolve(wt.path);
+      const isMain = absWt === resolvedRepo;
+      const sub = subByPath.get(absWt);
+      const linkedTask =
+        (sub?.task_id ? taskById.get(sub.task_id) : undefined) ||
+        (wt.branch ? taskByBranch.get(wt.branch) : undefined) ||
+        null;
+      let changedFiles: string[] = [];
+      if (!isMain) {
+        const diff = await hostHub.localGit.inspectWorktreeDiff(absWt).catch(() => null);
+        if (diff) changedFiles = diff.changed_files;
+      }
+      out.push({
+        path: absWt,
+        branch: wt.branch || "(detached)",
+        head: wt.head,
+        isMain,
+        taskId: linkedTask?.task_id || sub?.task_id || null,
+        taskTitle: linkedTask?.title || null,
+        taskStatus: linkedTask?.status || null,
+        changedFilesCount: changedFiles.length,
+        changedFiles
+      });
+    }
+    return out;
+  };
+
+  const refreshOfflineState = async () => {
+    if (!hostHub?.localPool || !offlineConfig) return;
+    try {
+      offlineCapabilities = await hostHub.localPool.getCapabilities();
+      offlineBaseBranch = offlineCapabilities.baseBranch || offlineBaseBranch;
+      offlineHeadSha = offlineCapabilities.headSha || offlineHeadSha;
+      offlineRemoteUrl = offlineCapabilities.remoteUrl || offlineRemoteUrl;
+      offlineWorktrees = await buildOfflineWorktrees();
+    } catch {
+      // ignore background refresh error
+    }
+  };
+
   const buildControlSnapshot = () => {
-    const mode = hostHub ? "host" : workerState.state !== "IDLE" ? "worker" : "idle";
+    const mode = hostHub ? (offlineConfig ? "offline" : "host") : workerState.state !== "IDLE" ? "worker" : "idle";
     return {
       mode,
-      host: hostHub
-        ? {
-            sessionName: hostConfig?.sessionName || "SwarmHub",
-            connectivityMode: hostConfig?.connectivityMode || "lan",
-            approvalPolicy: hostConfig?.approvalPolicy || "manual",
-            localUrl: hostHub.localUrl,
-            reachableUrl: hostHub.reachableUrl,
-            inviteCode: hostHub.inviteCode,
-            pairingCode: hostHub.pairingCode,
-            pin: hostHub.pin,
-            tunnelActive: Boolean(hostTunnel),
-            snapshot: hostHub.swarm.getSwarmStatus(),
-            orchestratorCli: hostHub.orchestrator.getCliState(),
-            logs: hostHub.swarm.listRunnerLogs({ limit: 150 })
-          }
-        : null,
+      offline:
+        hostHub && offlineConfig
+          ? {
+              sessionName: offlineConfig.sessionName || "Offline Swarm",
+              localRepoPath: offlineConfig.localRepoPath,
+              repoUrl: offlineConfig.repoUrl || "",
+              baseBranch: offlineBaseBranch,
+              headSha: offlineHeadSha,
+              remoteUrl: offlineRemoteUrl,
+              localUrl: hostHub.localUrl,
+              primaryCodingApp: offlineConfig.primaryCodingApp || "antigravity",
+              enabledApps: offlineConfig.enabledApps || ["antigravity", "kiro-crew", "codex", "claude-code"],
+              autoMerge: Boolean(hostHub.swarm.getSwarmStatus().contest_state.auto_merge_enabled),
+              snapshot: hostHub.swarm.getSwarmStatus(),
+              orchestratorCli: hostHub.orchestrator.getCliState(),
+              capabilities: offlineCapabilities,
+              subagents: hostHub.localPool ? hostHub.localPool.listSubagents() : [],
+              worktrees: offlineWorktrees,
+              logs: hostHub.swarm.listRunnerLogs({ limit: 200 })
+            }
+          : null,
+      host:
+        hostHub && !offlineConfig
+          ? {
+              sessionName: hostConfig?.sessionName || "SwarmHub",
+              connectivityMode: hostConfig?.connectivityMode || "lan",
+              approvalPolicy: hostConfig?.approvalPolicy || "manual",
+              localUrl: hostHub.localUrl,
+              reachableUrl: hostHub.reachableUrl,
+              inviteCode: hostHub.inviteCode,
+              pairingCode: hostHub.pairingCode,
+              pin: hostHub.pin,
+              tunnelActive: Boolean(hostTunnel),
+              snapshot: hostHub.swarm.getSwarmStatus(),
+              orchestratorCli: hostHub.orchestrator.getCliState(),
+              logs: hostHub.swarm.listRunnerLogs({ limit: 150 })
+            }
+          : null,
       worker:
         workerState.state !== "IDLE"
           ? {
@@ -160,6 +246,12 @@ export async function startControlServer(cfg: ControlServerConfig) {
       hostHub = null;
     }
     hostConfig = null;
+    offlineConfig = null;
+    offlineCapabilities = null;
+    offlineWorktrees = [];
+    offlineBaseBranch = "main";
+    offlineHeadSha = "";
+    offlineRemoteUrl = "";
     broadcastState();
   };
 
@@ -405,6 +497,313 @@ export async function startControlServer(cfg: ControlServerConfig) {
 
       if (pathname === "/control/host/stop" && req.method === "POST") {
         await stopHost();
+        sendJson(res, 200, { ok: true, state: buildControlSnapshot() });
+        return;
+      }
+
+      // ---- Offline (Local Multi-App) Lifecycle ----
+      if (pathname === "/control/offline/start" && req.method === "POST") {
+        const rawOpts = await readJsonBody<OfflineStartOptions>(req);
+        await stopWorker();
+        await stopHost();
+
+        const rawUrl = rawOpts.repoUrl?.trim() || "";
+        const derivedRepoName = rawUrl
+          ? rawUrl.replace(/\.git$/i, "").split(/[/:]/).filter(Boolean).pop() || "offline-project"
+          : (rawOpts.sessionName || "offline-project").toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "offline-project";
+
+        const resolvedLocalPath = rawOpts.localRepoPath?.trim()
+          ? expandHomePath(rawOpts.localRepoPath.trim())
+          : path.join(os.homedir(), "swarmhub-projects", derivedRepoName);
+
+        const gitHelper = new LocalGitWorktreeHelper(
+          resolvedLocalPath,
+          path.join(resolvedLocalPath, ".swarmhub-worktrees")
+        );
+        const gitState = await gitHelper.ensureLocalGitRepo({
+          autoInit: rawOpts.autoInitGit !== false,
+          repoUrl: rawOpts.projectSource === "github" || rawUrl ? rawUrl : undefined
+        });
+
+        let readmeContent = rawOpts.readmeContent || "";
+        if (!readmeContent.trim()) {
+          const localReadme = path.join(resolvedLocalPath, "README.md");
+          if (fs.existsSync(localReadme)) {
+            readmeContent = fs.readFileSync(localReadme, "utf8");
+          }
+        }
+
+        const enabledApps: CodingAppId[] =
+          rawOpts.enabledApps && rawOpts.enabledApps.length > 0
+            ? rawOpts.enabledApps
+            : ["antigravity", "kiro-crew", "codex", "claude-code"];
+
+        const slug =
+          (rawOpts.sessionName || path.basename(resolvedLocalPath) || "offline")
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, "-")
+            .slice(0, 32) || "offline";
+        const dbPath = path.join(cfg.dataDir, "offline-sessions", `${slug}.db`);
+
+        offlineConfig = {
+          ...rawOpts,
+          localRepoPath: resolvedLocalPath,
+          repoUrl: rawUrl || gitState.remoteUrl || "",
+          enabledApps
+        };
+        offlineBaseBranch = gitState.baseBranch;
+        offlineHeadSha = gitState.headSha;
+        offlineRemoteUrl = gitState.remoteUrl;
+
+        hostHub = await startHubServer(
+          {
+            port: rawOpts.port ?? 8797,
+            dbPath,
+            sessionName: rawOpts.sessionName || path.basename(resolvedLocalPath) || "Offline Swarm",
+            repoUrl: offlineConfig.repoUrl || "",
+            localRepoPath: resolvedLocalPath,
+            readmeContent,
+            projectDescription: rawOpts.projectDescription,
+            pipeline: rawOpts.pipeline,
+            connectivityMode: "offline",
+            approvalPolicy: "manual",
+            coreEntryPath: cfg.coreEntryPath,
+            enabledApps,
+            enabledClis: rawOpts.enabledClis,
+            maxSubagents: rawOpts.maxSubagents ?? "auto"
+          },
+          { localGit: gitHelper }
+        );
+
+        hostHub.swarm.on("change", () => {
+          void refreshOfflineState().then(() => broadcastState());
+        });
+        hostHub.swarm.on("log", (entry) => pushLogEvent("host", entry));
+        hostHub.orchestrator.on("log", (entry) => pushLogEvent("orchestrator", entry));
+        hostHub.orchestrator.on("status", broadcastState);
+        hostHub.localPool?.on("change", () => {
+          void refreshOfflineState().then(() => broadcastState());
+        });
+        hostHub.localPool?.on("log", (entry) => pushLogEvent("host", entry));
+
+        const ides = new Set<ExternalIdeId>(enabledApps.map((a) => mapCodingAppToIde(a)));
+        if (rawOpts.primaryCodingApp) {
+          ides.add(mapCodingAppToIde(rawOpts.primaryCodingApp));
+        }
+        if (ides.size > 0) {
+          configureClientMcpFiles({
+            hubUrl: hostHub.localUrl,
+            token: hostHub.adminToken,
+            assignment: {
+              laptop_id: sanitizeLaptopId("local-offline"),
+              agent_id: "orchestrator-host",
+              role: "orchestrator",
+              allowed_paths: ["**"]
+            },
+            coreEntryPath: cfg.coreEntryPath,
+            repoDir: resolvedLocalPath,
+            ides: Array.from(ides)
+          });
+        }
+
+        if (rawOpts.openCodingAppOnLaunch && rawOpts.primaryCodingApp) {
+          launchCodingApp(rawOpts.primaryCodingApp, resolvedLocalPath);
+        }
+
+        if (rawOpts.autoLaunchOrchestratorCli) {
+          const adapter =
+            rawOpts.orchestratorCliAdapter ||
+            (rawOpts.primaryCodingApp ? mapCodingAppToCli(rawOpts.primaryCodingApp) : null) ||
+            "claude";
+          hostHub.orchestrator.startCli({
+            adapter,
+            model: rawOpts.orchestratorCliModel,
+            customCommand: rawOpts.orchestratorCustomCommand,
+            cwd: resolvedLocalPath,
+            hubUrl: hostHub.localUrl,
+            offlineMode: true,
+            enabledApps
+          });
+        }
+
+        await refreshOfflineState();
+        broadcastState();
+        sendJson(res, 200, { ok: true, state: buildControlSnapshot() });
+        return;
+      }
+
+      if (pathname === "/control/offline/stop" && req.method === "POST") {
+        await stopHost();
+        sendJson(res, 200, { ok: true, state: buildControlSnapshot() });
+        return;
+      }
+
+      if (pathname === "/control/offline/subagents/spawn" && req.method === "POST") {
+        if (!hostHub?.localPool || !offlineConfig) {
+          sendJson(res, 400, { ok: false, error: "Offline swarm session is not active." });
+          return;
+        }
+        const body = await readJsonBody<{
+          role: string;
+          prompt: string;
+          task_id?: string;
+          difficulty?: TaskDifficulty;
+          priority?: TaskPriority;
+          coding_app?: CodingAppId;
+          model?: string;
+          mode?: "auto-cli" | "gui-only";
+          open_gui?: boolean;
+          force?: boolean;
+        }>(req);
+        const result = await hostHub.localPool.spawnSubagent(body);
+        await refreshOfflineState();
+        broadcastState();
+        sendJson(res, result.ok ? 200 : 400, { ...result, state: buildControlSnapshot() });
+        return;
+      }
+
+      if (pathname.startsWith("/control/offline/subagents/") && pathname.endsWith("/stop") && req.method === "POST") {
+        if (!hostHub?.localPool) {
+          sendJson(res, 400, { ok: false, error: "Offline swarm session is not active." });
+          return;
+        }
+        const id = decodeURIComponent(pathname.slice("/control/offline/subagents/".length, -"/stop".length));
+        const resStop = hostHub.localPool.stopSubagent(id);
+        await refreshOfflineState();
+        broadcastState();
+        sendJson(res, resStop.ok ? 200 : 404, { ...resStop, state: buildControlSnapshot() });
+        return;
+      }
+
+      if (pathname.startsWith("/control/offline/subagents/") && pathname.endsWith("/open-app") && req.method === "POST") {
+        if (!hostHub?.localPool) {
+          sendJson(res, 400, { ok: false, error: "Offline swarm session is not active." });
+          return;
+        }
+        const id = decodeURIComponent(pathname.slice("/control/offline/subagents/".length, -"/open-app".length));
+        const body = await readJsonBody<{ appId?: CodingAppId }>(req);
+        const out = hostHub.localPool.openSubagentInApp(id, body.appId);
+        sendJson(res, out.ok ? 200 : 404, out);
+        return;
+      }
+
+      if (pathname === "/control/offline/worktrees" && req.method === "GET") {
+        await refreshOfflineState();
+        sendJson(res, 200, { ok: true, worktrees: offlineWorktrees, baseBranch: offlineBaseBranch, headSha: offlineHeadSha });
+        return;
+      }
+
+      if (pathname === "/control/offline/worktrees/diff" && req.method === "POST") {
+        if (!hostHub?.localGit) {
+          sendJson(res, 400, { ok: false, error: "Offline swarm session is not active." });
+          return;
+        }
+        const body = await readJsonBody<{ worktreePath: string }>(req);
+        const diff = await hostHub.localGit.getWorktreeDetailedDiff(body.worktreePath);
+        sendJson(res, 200, { ok: true, diff });
+        return;
+      }
+
+      if (pathname === "/control/offline/worktrees/merge" && req.method === "POST") {
+        if (!hostHub?.localGit) {
+          sendJson(res, 400, { ok: false, error: "Offline swarm session is not active." });
+          return;
+        }
+        const body = await readJsonBody<{
+          branchName: string;
+          taskId?: string;
+          worktreePath?: string;
+          method?: "squash" | "merge";
+          commitMessage?: string;
+        }>(req);
+        const mergeRes = await hostHub.localGit.mergeLocalBranch({
+          branch_name: body.branchName,
+          method: body.method || "squash",
+          commit_message: body.commitMessage,
+          worktree_path: body.worktreePath
+        });
+        if (!mergeRes.ok) {
+          sendJson(res, 400, mergeRes);
+          return;
+        }
+        if (body.taskId) {
+          hostHub.swarm.markTaskMergedLocally({
+            agent_id: "orchestrator-host",
+            task_id: body.taskId,
+            head_sha: mergeRes.head_sha || "",
+            changed_paths: mergeRes.changed_files || [],
+            summary: body.commitMessage || `Merged ${body.branchName} into ${mergeRes.target_branch}`,
+            branch_name: body.branchName
+          });
+        }
+        await hostHub.localGit
+          .discardTaskWorktree({
+            task_id: body.taskId || body.branchName,
+            worktree_path: body.worktreePath,
+            branch_name: body.branchName
+          })
+          .catch(() => {});
+        await refreshOfflineState();
+        broadcastState();
+        sendJson(res, 200, { ...mergeRes, ok: true, state: buildControlSnapshot() });
+        return;
+      }
+
+      if (pathname === "/control/offline/worktrees/discard" && req.method === "POST") {
+        if (!hostHub?.localGit) {
+          sendJson(res, 400, { ok: false, error: "Offline swarm session is not active." });
+          return;
+        }
+        const body = await readJsonBody<{ taskId?: string; worktreePath: string; branchName?: string }>(req);
+        await hostHub.localGit.discardTaskWorktree({
+          task_id: body.taskId || path.basename(body.worktreePath),
+          worktree_path: body.worktreePath,
+          branch_name: body.branchName
+        });
+        await refreshOfflineState();
+        broadcastState();
+        sendJson(res, 200, { ok: true, state: buildControlSnapshot() });
+        return;
+      }
+
+      if (pathname === "/control/offline/git/push" && req.method === "POST") {
+        if (!hostHub?.localGit) {
+          sendJson(res, 400, { ok: false, error: "Offline swarm session is not active." });
+          return;
+        }
+        const body = await readJsonBody<{ remote?: string; branch?: string }>(req);
+        const pushRes = await hostHub.localGit.pushToRemote(body.remote || "origin", body.branch);
+        await refreshOfflineState();
+        broadcastState();
+        sendJson(res, 200, pushRes);
+        return;
+      }
+
+      if (pathname === "/control/offline/limits" && req.method === "PATCH") {
+        if (!hostHub?.localPool) {
+          sendJson(res, 400, { ok: false, error: "Offline swarm session is not active." });
+          return;
+        }
+        const body = await readJsonBody<{
+          maxSubagents?: number | "auto";
+          reserveRamMb?: number;
+          autoMerge?: boolean;
+          enabledApps?: CodingAppId[];
+        }>(req);
+        hostHub.localPool.updateLimits({
+          maxSubagents: body.maxSubagents,
+          reserveRamMb: body.reserveRamMb,
+          enabledApps: body.enabledApps
+        });
+        if (body.autoMerge !== undefined) {
+          hostHub.swarm.setContestState({
+            agent_id: "orchestrator-host",
+            auto_merge_enabled: body.autoMerge,
+            force_takeover: true
+          });
+        }
+        await refreshOfflineState();
+        broadcastState();
         sendJson(res, 200, { ok: true, state: buildControlSnapshot() });
         return;
       }
@@ -668,9 +1067,9 @@ export async function startControlServer(cfg: ControlServerConfig) {
         let targetDir = body.workspaceDir ? expandHomePath(body.workspaceDir) : "";
 
         if (hostHub) {
-          targetDir = targetDir || hostConfig?.localRepoPath || process.cwd();
+          targetDir = targetDir || offlineConfig?.localRepoPath || hostConfig?.localRepoPath || process.cwd();
           configureClientMcpFiles({
-            hubUrl: hostHub.reachableUrl,
+            hubUrl: hostHub.localUrl,
             token: hostHub.adminToken,
             assignment: {
               laptop_id: sanitizeLaptopId("host"),

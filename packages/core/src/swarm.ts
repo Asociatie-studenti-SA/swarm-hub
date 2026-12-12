@@ -8,6 +8,7 @@ import { createDefaultPipeline, normalizePipelineConfig } from "./pipeline.js";
 import type {
   AgentRecord,
   AgentStatus,
+  CodingAppId,
   ContestStateRecord,
   DecisionQuestion,
   DecisionRecord,
@@ -23,6 +24,7 @@ import type {
   RunnerLogEntry,
   StoredPipelineSession,
   SwarmStatusSnapshot,
+  TaskDifficulty,
   TaskPriority,
   TaskRecord,
   TaskStatus,
@@ -158,6 +160,9 @@ export class SwarmEngine extends EventEmitter {
       owner_role: String(row.owner_role),
       scope_paths: parseJson<string[]>(String(row.scope_paths), []),
       priority: String(row.priority) as TaskPriority,
+      difficulty: (row.difficulty ? String(row.difficulty) : "MEDIUM") as TaskDifficulty,
+      recommended_app: row.recommended_app ? (String(row.recommended_app) as CodingAppId) : null,
+      recommended_model: row.recommended_model ? String(row.recommended_model) : null,
       status: String(row.status) as TaskStatus,
       depends_on: parseJson<string[]>(String(row.depends_on), []),
       acceptance_criteria: parseJson<string[]>(String(row.acceptance_criteria), []),
@@ -1065,6 +1070,9 @@ export class SwarmEngine extends EventEmitter {
     owner_role: string;
     scope_paths: string[];
     priority: TaskPriority;
+    difficulty?: TaskDifficulty;
+    recommended_app?: CodingAppId | null;
+    recommended_model?: string | null;
     depends_on?: string[];
     acceptance_criteria: string[];
   }) {
@@ -1072,14 +1080,18 @@ export class SwarmEngine extends EventEmitter {
     const task_id = shortId("TASK");
     const normScopes = normalizePaths(input.scope_paths);
     const deps = input.depends_on ?? [];
+    const difficulty: TaskDifficulty = input.difficulty ?? "MEDIUM";
+    const recommendedApp = input.recommended_app ?? null;
+    const recommendedModel = input.recommended_model ?? null;
 
     const task = this.db.immediate(() => {
       this.db.db
         .prepare(
           `INSERT INTO tasks (
             task_id, title, description, owner_role, scope_paths,
-            priority, status, depends_on, acceptance_criteria, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?)`
+            priority, difficulty, recommended_app, recommended_model,
+            status, depends_on, acceptance_criteria, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?)`
         )
         .run(
           task_id,
@@ -1088,6 +1100,9 @@ export class SwarmEngine extends EventEmitter {
           input.owner_role,
           JSON.stringify(normScopes),
           input.priority,
+          difficulty,
+          recommendedApp,
+          recommendedModel,
           JSON.stringify(deps),
           JSON.stringify(input.acceptance_criteria),
           now,
@@ -1096,11 +1111,11 @@ export class SwarmEngine extends EventEmitter {
       return this.getTask(task_id)!;
     });
 
-    this.emitChange("task_created", { task_id, title: input.title });
+    this.emitChange("task_created", { task_id, title: input.title, difficulty, priority: input.priority });
     return { ok: true, task };
   }
 
-  public listTasks(input: { status?: TaskStatus; role?: string; include_killed?: boolean } = {}) {
+  public listTasks(input: { status?: TaskStatus; role?: string; difficulty?: TaskDifficulty; include_killed?: boolean } = {}) {
     const clauses: string[] = [];
     const params: (string | number | null)[] = [];
 
@@ -1114,12 +1129,17 @@ export class SwarmEngine extends EventEmitter {
       clauses.push("owner_role = ?");
       params.push(input.role);
     }
+    if (input.difficulty) {
+      clauses.push("difficulty = ?");
+      params.push(input.difficulty);
+    }
 
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const rows = this.db.db
       .prepare(
         `SELECT * FROM tasks ${where}
          ORDER BY CASE priority WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END,
+                  CASE difficulty WHEN 'ARCHITECTURAL' THEN 0 WHEN 'HARD' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'SIMPLE' THEN 3 WHEN 'TRIVIAL' THEN 4 ELSE 2 END,
                   created_at ASC`
       )
       .all(...params) as Record<string, unknown>[];
@@ -1587,6 +1607,20 @@ export class SwarmEngine extends EventEmitter {
 
     this.emitChange("lock_released", { agent_id: input.agent_id });
     return result;
+  }
+
+  public releaseAgentLocks(agentId: string): number {
+    const released = this.db.immediate(() => {
+      const r = this.db.db.prepare(`DELETE FROM locks WHERE agent_id = ?`).run(agentId);
+      this.db.db
+        .prepare(`UPDATE agents SET status = 'IDLE', current_task_id = NULL WHERE agent_id = ?`)
+        .run(agentId);
+      return Number(r.changes);
+    });
+    if (released > 0) {
+      this.emitChange("lock_released", { agent_id: agentId });
+    }
+    return released;
   }
 
   public validateChanges(input: {
@@ -2198,6 +2232,73 @@ export class SwarmEngine extends EventEmitter {
     });
 
     this.emitChange("pr_merged", result);
+    return result;
+  }
+
+  public markTaskMergedLocally(input: {
+    agent_id: string;
+    task_id: string;
+    head_sha: string;
+    changed_paths: string[];
+    summary: string;
+    branch_name?: string;
+  }) {
+    const now = Date.now();
+    const normPaths = normalizePaths(input.changed_paths);
+
+    const result = this.db.immediate(() => {
+      const task = this.getTask(input.task_id);
+      if (!task) {
+        return { ok: false, code: "UNKNOWN_TASK", error: `Task '${input.task_id}' not found.` };
+      }
+      if (task.status === "KILLED") {
+        return { ok: false, code: "TASK_KILLED", error: `Task '${input.task_id}' was killed.` };
+      }
+
+      this.db.db
+        .prepare(
+          `UPDATE tasks
+           SET status = 'MERGED', branch_name = COALESCE(?, branch_name), updated_at = ?
+           WHERE task_id = ?`
+        )
+        .run(input.branch_name || null, now, input.task_id);
+      this.db.db.prepare(`DELETE FROM locks WHERE task_id = ?`).run(input.task_id);
+      if (task.claimed_by) {
+        this.db.db
+          .prepare(`UPDATE agents SET status = 'IDLE', current_task_id = NULL WHERE agent_id = ? AND current_task_id = ?`)
+          .run(task.claimed_by, input.task_id);
+      }
+
+      if (input.head_sha) {
+        this.db.db
+          .prepare(
+            `UPDATE contest_state
+             SET latest_main_sha = ?, latest_main_summary = ?, latest_main_changed_paths = ?, updated_at = ?
+             WHERE id = 1`
+          )
+          .run(input.head_sha, input.summary || `Local merge (${input.task_id})`, JSON.stringify(normPaths), now);
+      }
+
+      this.insertMessageInternal({
+        from_agent_id: input.agent_id,
+        to: "ALL",
+        priority: "INFO",
+        subject: `MAIN_UPDATED: Local merge completed (${input.task_id})`,
+        body: `New local base SHA: ${input.head_sha || "unknown"}. ${input.summary || ""}`.trim(),
+        now
+      });
+
+      return {
+        ok: true,
+        task_id: input.task_id,
+        latest_main_sha: input.head_sha,
+        changed_paths: normPaths
+      };
+    });
+
+    if (result.ok) {
+      this.emitChange("local_merged", result);
+    }
     return result;
   }
 

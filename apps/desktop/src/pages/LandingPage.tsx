@@ -1,4 +1,4 @@
-import { FolderGit2, Plus, Radio, RefreshCw, Stethoscope } from "lucide-react";
+import { FolderGit2, Laptop, Plus, Radio, RefreshCw, Stethoscope } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AppleRow, AppleSection, StatusDot } from "../components/apple/Primitives";
 import { controlApi } from "../lib/api";
@@ -7,6 +7,7 @@ import type { DiscoveredHub, DoctorReport } from "../lib/types";
 export interface RecentSessionItem {
   sessionName: string;
   repoUrl: string;
+  localRepoPath?: string;
   connectivityMode: string;
   savedAt: number;
 }
@@ -14,6 +15,7 @@ export interface RecentSessionItem {
 interface LandingPageProps {
   doctor: DoctorReport | null;
   recentSessions: RecentSessionItem[];
+  onOffline: () => void;
   onCreate: () => void;
   onJoin: (inviteCode?: string) => void;
   onOpenDoctor: () => void;
@@ -46,6 +48,7 @@ function SwarmHubAppMark() {
 export function LandingPage({
   doctor,
   recentSessions,
+  onOffline,
   onCreate,
   onJoin,
   onOpenDoctor,
@@ -95,6 +98,21 @@ export function LandingPage({
 
             <div className="mt-7">
               <AppleSection>
+                <AppleRow
+                  testId="landing-offline-btn"
+                  onClick={onOffline}
+                  chevron
+                  leading={
+                    <div
+                      className="flex h-8 w-8 items-center justify-center rounded-[8px] text-white"
+                      style={{ background: "var(--green)" }}
+                    >
+                      <Laptop className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                  }
+                  label="Offline Swarm..."
+                  subtitle="Orchestrate multiple AI coding apps on one local project"
+                />
                 <AppleRow
                   testId="landing-create-btn"
                   onClick={onCreate}
@@ -205,7 +223,7 @@ export function LandingPage({
                   chevron
                   leading={<FolderGit2 className="h-4 w-4 text-[var(--label-2)]" aria-hidden="true" />}
                   label={item.sessionName}
-                  subtitle={item.repoUrl || "Local repository"}
+                  subtitle={item.localRepoPath || item.repoUrl || "Local repository"}
                   trailing={
                     <span className="text-[12px] text-[var(--label-2)]">{item.connectivityMode}</span>
                   }

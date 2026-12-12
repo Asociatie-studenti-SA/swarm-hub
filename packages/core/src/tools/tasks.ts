@@ -16,6 +16,9 @@ export function registerTaskTools(server: McpServer, swarm: SwarmEngine): void {
         owner_role: z.string().min(1),
         scope_paths: z.array(z.string().min(1)).min(1),
         priority: z.enum(["CRITICAL", "HIGH", "MEDIUM", "LOW"]).default("MEDIUM"),
+        difficulty: z.enum(["TRIVIAL", "SIMPLE", "MEDIUM", "HARD", "ARCHITECTURAL"]).default("MEDIUM"),
+        recommended_app: z.enum(["antigravity", "kiro-crew", "codex", "claude-code", "cursor"]).optional(),
+        recommended_model: z.string().optional(),
         depends_on: z.array(z.string()).optional(),
         acceptance_criteria: z.array(z.string()).default([])
       }
@@ -31,6 +34,7 @@ export function registerTaskTools(server: McpServer, swarm: SwarmEngine): void {
       inputSchema: {
         status: z.enum(["OPEN", "CLAIMED", "READY_FOR_MERGE", "MERGED", "KILLED"]).optional(),
         role: z.string().optional(),
+        difficulty: z.enum(["TRIVIAL", "SIMPLE", "MEDIUM", "HARD", "ARCHITECTURAL"]).optional(),
         include_killed: z.boolean().optional()
       }
     },

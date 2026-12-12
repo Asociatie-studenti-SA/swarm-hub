@@ -19,6 +19,7 @@ interface TopBarProps {
 }
 
 const MODE_LABELS: Record<ConnectivityMode, string> = {
+  offline: "Offline · 127.0.0.1",
   lan: "LAN",
   cloudflare: "Cloudflare",
   "ssh-reverse": "SSH",

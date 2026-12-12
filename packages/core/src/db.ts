@@ -90,6 +90,9 @@ export class SwarmDatabase {
         owner_role TEXT NOT NULL,
         scope_paths TEXT NOT NULL,
         priority TEXT NOT NULL DEFAULT 'MEDIUM',
+        difficulty TEXT NOT NULL DEFAULT 'MEDIUM',
+        recommended_app TEXT,
+        recommended_model TEXT,
         status TEXT NOT NULL DEFAULT 'OPEN',
         depends_on TEXT NOT NULL DEFAULT '[]',
         acceptance_criteria TEXT NOT NULL DEFAULT '[]',
@@ -266,6 +269,10 @@ export class SwarmDatabase {
       CREATE INDEX IF NOT EXISTS idx_runner_logs_job ON runner_logs(job_id, id);
     `);
 
+    this.ensureColumn("tasks", "difficulty", "TEXT NOT NULL DEFAULT 'MEDIUM'");
+    this.ensureColumn("tasks", "recommended_app", "TEXT");
+    this.ensureColumn("tasks", "recommended_model", "TEXT");
+
     const now = Date.now();
     this.db
       .prepare(
@@ -276,6 +283,13 @@ export class SwarmDatabase {
         ) VALUES (1, 'BUILD', 0, 0, '', '', '[]', 0, '', '', 0, ?)`
       )
       .run(now);
+  }
+
+  private ensureColumn(table: string, column: string, definition: string): void {
+    const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === column)) {
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
   }
 
   public close(): void {

@@ -2,13 +2,15 @@ export type AgentStatus = "ONLINE" | "BUSY" | "IDLE" | "STALE" | "OFFLINE";
 
 export type TaskPriority = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
 
+export type TaskDifficulty = "TRIVIAL" | "SIMPLE" | "MEDIUM" | "HARD" | "ARCHITECTURAL";
+
 export type TaskStatus = "OPEN" | "CLAIMED" | "READY_FOR_MERGE" | "MERGED" | "KILLED";
 
 export type MessagePriority = "INFO" | "ACTION_REQUIRED" | "KILL_SIGNAL" | "FREEZE";
 
 export type DecisionStatus = "OPEN" | "ANSWERED";
 
-export type ConnectivityMode = "lan" | "cloudflare" | "ssh-reverse" | "tailscale";
+export type ConnectivityMode = "offline" | "lan" | "cloudflare" | "ssh-reverse" | "tailscale";
 
 export type ApprovalPolicy = "manual" | "pin" | "github-collaborator";
 
@@ -62,6 +64,9 @@ export interface TaskRecord {
   owner_role: string;
   scope_paths: string[];
   priority: TaskPriority;
+  difficulty: TaskDifficulty;
+  recommended_app: CodingAppId | null;
+  recommended_model: string | null;
   status: TaskStatus;
   depends_on: string[];
   acceptance_criteria: string[];
@@ -414,4 +419,98 @@ export interface WorkerJoinOptions {
   reserveRamMb?: number;
   slotRamMb?: number;
   maxSlots?: number | "auto";
+}
+
+export type LocalSubagentStatus =
+  | "STARTING"
+  | "RUNNING"
+  | "AWAITING_GUI"
+  | "COMPLETED"
+  | "FAILED"
+  | "STOPPED";
+
+export interface LocalSubagentRecord {
+  subagent_id: string;
+  agent_id: string;
+  role: string;
+  task_id: string | null;
+  difficulty: TaskDifficulty;
+  priority: TaskPriority;
+  coding_app: CodingAppId | null;
+  cli_adapter: CliAdapterId | null;
+  model: string | null;
+  mode: "auto-cli" | "gui-only";
+  status: LocalSubagentStatus;
+  worktree_path: string;
+  branch_name: string;
+  scope_paths: string[];
+  started_at: number;
+  completed_at: number | null;
+  exit_code: number | null;
+  last_error: string | null;
+  logs_tail?: RunnerLogEntry[];
+}
+
+export interface LocalCapabilityApp {
+  id: CodingAppId;
+  name: string;
+  enabled: boolean;
+  appInstalled: boolean;
+  appPath: string | null;
+  cliAdapter: CliAdapterId | null;
+  cliInstalled: boolean;
+  cliPath: string | null;
+  models: string[];
+}
+
+export interface LocalCapabilitiesReport {
+  repoDir: string;
+  baseBranch: string;
+  headSha: string;
+  remoteUrl: string;
+  freeRamMb: number;
+  totalRamMb: number;
+  reserveRamMb: number;
+  slotRamMb: number;
+  maxSubagents: number | "auto";
+  effectiveMaxSlots: number;
+  activeCount: number;
+  allowedSlotsNow: number;
+  apps: LocalCapabilityApp[];
+  clis: CliCheckResult[];
+}
+
+export interface LocalWorktreeSummary {
+  path: string;
+  branch: string;
+  head: string;
+  isMain: boolean;
+  taskId: string | null;
+  taskTitle: string | null;
+  taskStatus: TaskStatus | null;
+  changedFilesCount: number;
+  changedFiles: string[];
+}
+
+export interface OfflineStartOptions {
+  sessionName: string;
+  projectSource: "local" | "github";
+  localRepoPath: string;
+  repoUrl?: string;
+  autoInitGit?: boolean;
+  readmeContent?: string;
+  projectDescription?: string;
+  pipeline: PipelineConfig;
+  primaryCodingApp?: CodingAppId;
+  openCodingAppOnLaunch?: boolean;
+  enabledApps?: CodingAppId[];
+  enabledClis?: CliAdapterId[];
+  autoLaunchOrchestratorCli?: boolean;
+  orchestratorCliAdapter?: CliAdapterId;
+  orchestratorCliModel?: string;
+  orchestratorCustomCommand?: string;
+  maxSubagents?: number | "auto";
+  reserveRamMb?: number;
+  slotRamMb?: number;
+  port?: number;
 }

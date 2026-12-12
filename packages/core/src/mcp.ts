@@ -2,12 +2,14 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mc
 import { z } from "zod";
 import type { LocalGitWorktreeHelper } from "./git-local.js";
 import type { GitHubService } from "./github.js";
+import type { LocalSubagentPool } from "./local-pool.js";
 import { buildOrchestratorBootstrapPrompt } from "./pipeline.js";
 import type { SwarmEngine } from "./swarm.js";
 import { registerAgentTools, type DefaultAgentContext } from "./tools/agents.js";
 import { registerCommsTools } from "./tools/comms.js";
 import { registerFactTools } from "./tools/facts.js";
 import { registerLocalGitTools } from "./tools/local-git.js";
+import { registerLocalSubagentTools } from "./tools/local-subagents.js";
 import { registerLockTools } from "./tools/locks.js";
 import { registerPipelineTools } from "./tools/pipeline.js";
 import { registerTaskTools } from "./tools/tasks.js";
@@ -16,11 +18,12 @@ export interface CreateMcpOptions {
   swarm: SwarmEngine;
   github: GitHubService;
   localGit?: LocalGitWorktreeHelper;
+  localPool?: LocalSubagentPool;
   defaultAgentContext?: DefaultAgentContext;
 }
 
 export function createSwarmMcpServer(opts: CreateMcpOptions): McpServer {
-  const { swarm, github, localGit, defaultAgentContext } = opts;
+  const { swarm, github, localGit, localPool, defaultAgentContext } = opts;
 
   const server = new McpServer(
     {
@@ -45,6 +48,30 @@ export function createSwarmMcpServer(opts: CreateMcpOptions): McpServer {
 
   if (localGit) {
     registerLocalGitTools(server, localGit);
+  }
+  if (localPool && localGit) {
+    registerLocalSubagentTools(server, swarm, localPool, localGit);
+    server.registerResource(
+      "swarm-local-pool",
+      "swarm://local-pool",
+      {
+        title: "Offline Local Subagent Pool",
+        description: "Live local coding app capabilities, RAM headroom, and spawned subagents.",
+        mimeType: "application/json"
+      },
+      async (uri) => ({
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "application/json",
+            text: JSON.stringify({
+              capabilities: await localPool.getCapabilities(),
+              subagents: localPool.listSubagents()
+            })
+          }
+        ]
+      })
+    );
   }
 
   server.registerResource(

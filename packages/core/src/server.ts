@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { configureClientMcpFiles, parseGitHubRemoteUrl, sanitizeLaptopId } from "./autoconfig.js";
 import { SwarmDatabase } from "./db.js";
 import { LocalGitWorktreeHelper } from "./git-local.js";
+import { LocalSubagentPool } from "./local-pool.js";
 import {
   checkGitHubCollaboratorPushAccess,
   GitHubService,
@@ -23,10 +24,12 @@ import { detectNetworkInterfaces } from "./tunnels.js";
 import type {
   ApprovalPolicy,
   CliAdapterId,
+  CodingAppId,
   ConnectivityMode,
   ExternalIdeId,
   PipelineConfig,
   RunnerLogEntry,
+  TaskDifficulty,
   TaskPriority
 } from "./types.js";
 
@@ -49,6 +52,9 @@ export interface HubServerConfig {
   githubWebhookSecret?: string;
   coreEntryPath: string;
   scaffoldBrief?: boolean;
+  enabledApps?: CodingAppId[];
+  enabledClis?: CliAdapterId[];
+  maxSubagents?: number | "auto";
 }
 
 export interface RunningHubServer {
@@ -57,6 +63,8 @@ export interface RunningHubServer {
   swarm: SwarmEngine;
   github: GitHubService;
   orchestrator: OrchestratorController;
+  localGit?: LocalGitWorktreeHelper;
+  localPool?: LocalSubagentPool;
   port: number;
   localUrl: string;
   reachableUrl: string;
@@ -178,6 +186,16 @@ export async function startHubServer(
   }
 
   const orchestrator = new OrchestratorController(swarm);
+  const localGit =
+    overrides?.localGit ||
+    (cfg.connectivityMode === "offline" && cfg.localRepoPath
+      ? new LocalGitWorktreeHelper(
+          cfg.localRepoPath,
+          path.join(cfg.localRepoPath, ".swarmhub-worktrees")
+        )
+      : undefined);
+  let localPool: LocalSubagentPool | undefined;
+
   const adminToken = cfg.adminToken || generateSecret("swadm", 24);
   const pairingCode = cfg.pairingCode || generateSecret("pair", 12);
   const pin = cfg.approvalPolicy === "pin" ? (cfg.pin || generatePin()) : null;
@@ -231,6 +249,12 @@ export async function startHubServer(
     }
   }, 15000);
   sseKeepAlive.unref();
+
+  swarm.setContestState({
+    agent_id: "orchestrator-host",
+    auto_merge_enabled: cfg.pipeline.autoMerge,
+    force_takeover: true
+  });
 
   const isAdmin = (req: http.IncomingMessage, urlObj: URL): boolean => {
     const tok = extractBearer(req, urlObj);
@@ -404,7 +428,8 @@ export async function startHubServer(
           const mcpServer = createSwarmMcpServer({
             swarm,
             github,
-            localGit: overrides?.localGit,
+            localGit,
+            localPool,
             defaultAgentContext: defaultCtx
           });
           const transport = new StreamableHTTPServerTransport({
@@ -529,6 +554,9 @@ export async function startHubServer(
           owner_role?: string;
           scope_paths?: string[];
           priority?: TaskPriority;
+          difficulty?: TaskDifficulty;
+          recommended_app?: CodingAppId;
+          recommended_model?: string;
           depends_on?: string[];
           acceptance_criteria?: string[];
         }>(req);
@@ -538,6 +566,9 @@ export async function startHubServer(
           owner_role: body.owner_role || "worker",
           scope_paths: body.scope_paths && body.scope_paths.length > 0 ? body.scope_paths : ["**"],
           priority: body.priority || "MEDIUM",
+          difficulty: body.difficulty,
+          recommended_app: body.recommended_app,
+          recommended_model: body.recommended_model,
           depends_on: body.depends_on,
           acceptance_criteria: body.acceptance_criteria || []
         });
@@ -703,7 +734,9 @@ export async function startHubServer(
               readmeContent: stored.readme_content,
               projectDescription: stored.project_description,
               pipeline: stored.config,
-              hubUrl: reachableUrl
+              hubUrl: reachableUrl,
+              offlineMode: cfg.connectivityMode === "offline",
+              enabledApps: cfg.enabledApps
             })
           : "You are the SwarmHub Lead Orchestrator. Call register_agent(role='orchestrator') and get_swarm_status().";
         sendJson(res, 200, { ok: true, prompt });
@@ -724,7 +757,9 @@ export async function startHubServer(
           customCommand: body.customCommand,
           cwd,
           hubUrl: reachableUrl,
-          extraPrompt: body.extraPrompt
+          extraPrompt: body.extraPrompt,
+          offlineMode: cfg.connectivityMode === "offline",
+          enabledApps: cfg.enabledApps
         });
         sendJson(res, 200, { ok: true, orchestrator_cli: st });
         return;
@@ -761,9 +796,10 @@ export async function startHubServer(
     }
   });
 
+  const listenHost = cfg.connectivityMode === "offline" ? "127.0.0.1" : cfg.host || "0.0.0.0";
   await new Promise<void>((resolve, reject) => {
     httpServer.once("error", reject);
-    httpServer.listen(cfg.port, cfg.host || "0.0.0.0", () => resolve());
+    httpServer.listen(cfg.port, listenHost, () => resolve());
   });
 
   const addr = httpServer.address();
@@ -771,7 +807,7 @@ export async function startHubServer(
   const nets = detectNetworkInterfaces();
   const localUrl = `http://127.0.0.1:${actualPort}`;
   const defaultIp = cfg.connectivityMode === "tailscale" && nets.tailscale ? nets.tailscale : nets.preferred;
-  reachableUrl = `http://${defaultIp}:${actualPort}`;
+  reachableUrl = cfg.connectivityMode === "offline" ? localUrl : `http://${defaultIp}:${actualPort}`;
   inviteCode = encodeInviteCode({
     hubUrl: reachableUrl,
     pairingCode,
@@ -780,12 +816,35 @@ export async function startHubServer(
     mode: cfg.connectivityMode
   });
 
+  if (cfg.connectivityMode === "offline" && localGit) {
+    localPool = new LocalSubagentPool({
+      swarm,
+      localGit,
+      repoDir: localGit.repoPath,
+      hubUrl: localUrl,
+      authToken: adminToken,
+      coreEntryPath: cfg.coreEntryPath,
+      enabledApps: cfg.enabledApps || ["antigravity", "kiro-crew", "codex", "claude-code"],
+      enabledClis: cfg.enabledClis,
+      reserveRamMb: cfg.pipeline.reserveRamMb,
+      slotRamMb: cfg.pipeline.slotRamMb,
+      maxSubagents: cfg.maxSubagents ?? "auto",
+      testCommand: cfg.pipeline.testCommand
+    });
+    localPool.on("change", () => {
+      pushSnapshot();
+    });
+    localPool.on("log", (logEntry) => pushSseEvent("log", logEntry));
+  }
+
   return {
     httpServer,
     db,
     swarm,
     github,
     orchestrator,
+    localGit,
+    localPool,
     port: actualPort,
     localUrl,
     get reachableUrl() {
@@ -819,6 +878,7 @@ export async function startHubServer(
       }
       sseClients.clear();
       orchestrator.stopCli();
+      localPool?.stopAll();
       github.stopPolling();
       swarm.stopSweeper();
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));

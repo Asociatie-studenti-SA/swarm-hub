@@ -1,4 +1,5 @@
-export type ConnectivityMode = "lan" | "cloudflare" | "ssh-reverse" | "tailscale";
+export type ConnectivityMode = "offline" | "lan" | "cloudflare" | "ssh-reverse" | "tailscale";
+export type TaskDifficulty = "TRIVIAL" | "SIMPLE" | "MEDIUM" | "HARD" | "ARCHITECTURAL";
 export type ApprovalPolicy = "manual" | "pin" | "github-collaborator";
 export type PipelinePreset = "full-swarm" | "fast-mode" | "review-only" | "custom";
 export type PipelineStageId = "spec" | "plan" | "build" | "review" | "merge";
@@ -152,6 +153,9 @@ export interface TaskRecord {
   owner_role: string;
   scope_paths: string[];
   priority: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+  difficulty: TaskDifficulty;
+  recommended_app: CodingAppId | null;
+  recommended_model: string | null;
   status: "OPEN" | "CLAIMED" | "READY_FOR_MERGE" | "MERGED" | "KILLED";
   claimed_by: string | null;
   branch_name: string | null;
@@ -312,8 +316,105 @@ export interface WorkerRunnerSnapshot {
   }>;
 }
 
+export type LocalSubagentStatus =
+  | "STARTING"
+  | "RUNNING"
+  | "AWAITING_GUI"
+  | "COMPLETED"
+  | "FAILED"
+  | "STOPPED";
+
+export interface LocalSubagentRecord {
+  subagent_id: string;
+  agent_id: string;
+  role: string;
+  task_id: string | null;
+  difficulty: TaskDifficulty;
+  priority: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+  coding_app: CodingAppId | null;
+  cli_adapter: CliAdapterId | null;
+  model: string | null;
+  mode: "auto-cli" | "gui-only";
+  status: LocalSubagentStatus;
+  worktree_path: string;
+  branch_name: string;
+  scope_paths: string[];
+  started_at: number;
+  completed_at: number | null;
+  exit_code: number | null;
+  last_error: string | null;
+  logs_tail?: RunnerLogEntry[];
+}
+
+export interface LocalCapabilityApp {
+  id: CodingAppId;
+  name: string;
+  enabled: boolean;
+  appInstalled: boolean;
+  appPath: string | null;
+  cliAdapter: CliAdapterId | null;
+  cliInstalled: boolean;
+  cliPath: string | null;
+  models: string[];
+}
+
+export interface LocalCapabilitiesReport {
+  repoDir: string;
+  baseBranch: string;
+  headSha: string;
+  remoteUrl: string;
+  freeRamMb: number;
+  totalRamMb: number;
+  reserveRamMb: number;
+  slotRamMb: number;
+  maxSubagents: number | "auto";
+  effectiveMaxSlots: number;
+  activeCount: number;
+  allowedSlotsNow: number;
+  apps: LocalCapabilityApp[];
+  clis: CliCheckResult[];
+}
+
+export interface LocalWorktreeSummary {
+  path: string;
+  branch: string;
+  head: string;
+  isMain: boolean;
+  taskId: string | null;
+  taskTitle: string | null;
+  taskStatus: "OPEN" | "CLAIMED" | "READY_FOR_MERGE" | "MERGED" | "KILLED" | null;
+  changedFilesCount: number;
+  changedFiles: string[];
+}
+
+export interface WorktreeDetailedDiff {
+  branch: string;
+  base_commit_sha: string;
+  changed_files: string[];
+  stat: string;
+  diff_preview: string;
+}
+
 export interface ControlSnapshot {
-  mode: "idle" | "host" | "worker";
+  mode: "idle" | "offline" | "host" | "worker";
+  offline: {
+    sessionName: string;
+    localRepoPath: string;
+    repoUrl: string;
+    baseBranch: string;
+    headSha: string;
+    remoteUrl: string;
+    localUrl: string;
+    primaryCodingApp: CodingAppId;
+    enabledApps: CodingAppId[];
+    autoMerge: boolean;
+    snapshot: SwarmStatusSnapshot;
+    orchestratorCli: OrchestratorCliState;
+    capabilities: LocalCapabilitiesReport | null;
+    subagents: LocalSubagentRecord[];
+    worktrees: LocalWorktreeSummary[];
+    logs: RunnerLogEntry[];
+  } | null;
   host: {
     sessionName: string;
     connectivityMode: ConnectivityMode;

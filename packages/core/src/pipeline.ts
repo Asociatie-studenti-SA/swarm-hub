@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { PipelineConfig, PipelinePreset, PipelineStageConfig, StoredPipelineSession } from "./types.js";
+import type { CodingAppId, PipelineConfig, PipelinePreset, PipelineStageConfig, StoredPipelineSession } from "./types.js";
 
 const DEFAULT_STAGE_DEFS: Record<PipelineStageConfig["id"], Omit<PipelineStageConfig, "enabled">> = {
   spec: {
@@ -91,6 +91,8 @@ export function buildOrchestratorBootstrapPrompt(session: {
   projectDescription?: string;
   pipeline: PipelineConfig;
   hubUrl?: string;
+  offlineMode?: boolean;
+  enabledApps?: CodingAppId[];
 }): string {
   const activeStages = session.pipeline.stages.filter((s) => s.enabled);
   const stageLines = activeStages.map((s, idx) => `${idx + 1}. **${s.label}** (\`${s.id}\`): ${s.rules}`).join("\n");
@@ -99,7 +101,12 @@ export function buildOrchestratorBootstrapPrompt(session: {
     `# SwarmHub Orchestrator Mission: ${session.sessionName}`,
     ``,
     `You are the **Lead Orchestrator** (\`role="orchestrator"\`, \`allowed_paths=["**"]\`).`,
-    `Target repository: ${session.repoUrl || "(local repository)"}`,
+    session.offlineMode
+      ? `Mode: **100% OFFLINE LOCAL MULTI-APP SWARM** (coordinated exclusively on \`127.0.0.1\`).`
+      : `Target repository: ${session.repoUrl || "(local repository)"}`,
+    session.offlineMode && session.enabledApps?.length
+      ? `Enabled Coding Apps: ${session.enabledApps.join(", ")}`
+      : "",
     session.hubUrl ? `SwarmHub MCP endpoint: ${session.hubUrl}/mcp` : "",
     ``,
     `## Active Pipeline (${session.pipeline.preset})`,
@@ -107,8 +114,8 @@ export function buildOrchestratorBootstrapPrompt(session: {
     ``,
     `## Pipeline Parameters`,
     `- Test command: \`${session.pipeline.testCommand}\``,
-    `- Remote Judges per PR: ${session.pipeline.judgeCount} (pass threshold: ${session.pipeline.scoreThreshold}/10, max retries: ${session.pipeline.maxRetries})`,
-    `- Merge policy: ${session.pipeline.autoMerge ? "Auto-merge passing PRs" : "Require human approval in SwarmHub UI before merging"}`,
+    `- ${session.offlineMode ? "Local Judges per worktree" : "Remote Judges per PR"}: ${session.pipeline.judgeCount} (pass threshold: ${session.pipeline.scoreThreshold}/10, max retries: ${session.pipeline.maxRetries})`,
+    `- Merge policy: ${session.pipeline.autoMerge ? "Auto-merge passing branches" : "Require human approval in SwarmHub UI before merging"}`,
     `- Worker RAM reserve floor: ${session.pipeline.reserveRamMb} MB`,
     ``
   ];
@@ -125,13 +132,25 @@ export function buildOrchestratorBootstrapPrompt(session: {
     sections.push(`## README.md Context`, trimmedReadme, ``);
   }
 
-  sections.push(
-    `## Execution Rules`,
-    `1. Call \`register_agent\` with role="orchestrator" and inspect \`get_swarm_status\`.`,
-    `2. Create scoped tasks via \`create_task\` with disjoint \`scope_paths\` so connected workers never conflict.`,
-    `3. Answer worker \`ask_decision\` tickets promptly via \`answer_decision\`, and keep \`set_fact\` updated when shared contracts change.`,
-    `4. Never push unverified code directly to main. Coordinate builds through branches, PRs, and the configured review policy.`
-  );
+  if (session.offlineMode) {
+    sections.push(
+      `## Autonomous Offline Execution Rules`,
+      `1. Call \`register_agent\` with \`role="orchestrator"\`, then immediately call \`get_local_capabilities\` to inspect which coding apps (\`antigravity\`, \`kiro-crew\`, \`codex\`, \`claude-code\`), CLIs, and RAM slots are currently available.`,
+      `2. Break the project into decoupled subtasks via \`create_task\` with disjoint \`scope_paths\`, assigning accurate \`priority\` (\`CRITICAL\`..\`LOW\`) and \`difficulty\` (\`TRIVIAL\`..\`ARCHITECTURAL\`).`,
+      `3. Autonomously select the best installed \`coding_app\` and \`model\` for each task's difficulty and spawn local isolated worktree subagents via \`spawn_local_subagent\` while respecting RAM/slot limits.`,
+      `4. Monitor execution with \`list_local_subagents\` & \`get_swarm_status\`, answer any \`ask_decision\` tickets via \`answer_decision\`, and keep shared contracts in \`set_fact\`.`,
+      `5. Verify worktree changes via \`git_worktree_diff\` and optional \`local_run_judge_panel\`, then merge locally using \`local_merge_branch\` (or leave \`READY_FOR_MERGE\` if auto-merge is disabled).`,
+      `6. NEVER call \`github_create_pr\`, \`github_merge_pr\`, or \`git push\` automatically in offline mode.`
+    );
+  } else {
+    sections.push(
+      `## Execution Rules`,
+      `1. Call \`register_agent\` with role="orchestrator" and inspect \`get_swarm_status\`.`,
+      `2. Create scoped tasks via \`create_task\` with disjoint \`scope_paths\` so connected workers never conflict.`,
+      `3. Answer worker \`ask_decision\` tickets promptly via \`answer_decision\`, and keep \`set_fact\` updated when shared contracts change.`,
+      `4. Never push unverified code directly to main. Coordinate builds through branches, PRs, and the configured review policy.`
+    );
+  }
 
   return sections.filter((line) => line !== undefined).join("\n");
 }

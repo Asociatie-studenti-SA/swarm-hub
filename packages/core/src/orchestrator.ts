@@ -5,7 +5,7 @@ import { buildCliInvocation } from "./cli-adapters.js";
 import { signJobPayload } from "./pairing.js";
 import { buildOrchestratorBootstrapPrompt } from "./pipeline.js";
 import type { SwarmEngine } from "./swarm.js";
-import type { CliAdapterId, JudgeDeduction, RunnerLogEntry } from "./types.js";
+import type { CliAdapterId, CodingAppId, JudgeDeduction, RunnerLogEntry } from "./types.js";
 
 export interface OrchestratorCliState {
   running: boolean;
@@ -140,6 +140,8 @@ export class OrchestratorController extends EventEmitter {
     cwd: string;
     hubUrl: string;
     extraPrompt?: string;
+    offlineMode?: boolean;
+    enabledApps?: CodingAppId[];
   }): OrchestratorCliState {
     if (this.proc) {
       this.stopCli();
@@ -153,7 +155,9 @@ export class OrchestratorController extends EventEmitter {
           readmeContent: session.readme_content,
           projectDescription: session.project_description,
           pipeline: session.config,
-          hubUrl: opts.hubUrl
+          hubUrl: opts.hubUrl,
+          offlineMode: opts.offlineMode,
+          enabledApps: opts.enabledApps
         })
       : "You are the SwarmHub Lead Orchestrator.";
 

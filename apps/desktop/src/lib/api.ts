@@ -8,12 +8,15 @@ import type {
   DoctorReport,
   ExternalIdeId,
   GitHubRepoItem,
+  LocalWorktreeSummary,
   NetworkInterfacesSummary,
   PipelineConfig,
   PullRequestSummary,
   RunnerLogEntry,
   SshTunnelConfig,
-  WorkerExecutionMode
+  TaskDifficulty,
+  WorkerExecutionMode,
+  WorktreeDetailedDiff
 } from "./types";
 
 interface ControlConn {
@@ -190,6 +193,9 @@ export const controlApi = {
     owner_role: string;
     scope_paths: string[];
     priority: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+    difficulty?: TaskDifficulty;
+    recommended_app?: CodingAppId;
+    recommended_model?: string;
   }) =>
     apiFetch<{ ok: true }>("/control/host/api/tasks", {
       method: "POST",
@@ -265,7 +271,102 @@ export const controlApi = {
       body: JSON.stringify({ ides })
     }),
   getOrchestratorPrompt: () =>
-    apiFetch<{ ok: true; prompt: string }>("/control/host/api/orchestrator/prompt")
+    apiFetch<{ ok: true; prompt: string }>("/control/host/api/orchestrator/prompt"),
+
+  // Offline (Local Multi-App Swarm) APIs
+  startOffline: (body: {
+    sessionName: string;
+    projectSource: "local" | "github";
+    localRepoPath: string;
+    repoUrl?: string;
+    autoInitGit?: boolean;
+    readmeContent?: string;
+    projectDescription?: string;
+    pipeline: PipelineConfig;
+    primaryCodingApp?: CodingAppId;
+    openCodingAppOnLaunch?: boolean;
+    enabledApps?: CodingAppId[];
+    enabledClis?: CliAdapterId[];
+    autoLaunchOrchestratorCli?: boolean;
+    orchestratorCliAdapter?: CliAdapterId;
+    orchestratorCliModel?: string;
+    orchestratorCustomCommand?: string;
+    maxSubagents?: number | "auto";
+    reserveRamMb?: number;
+    slotRamMb?: number;
+    port?: number;
+  }) =>
+    apiFetch<{ ok: true; state: ControlSnapshot }>("/control/offline/start", {
+      method: "POST",
+      body: JSON.stringify(body)
+    }),
+  stopOffline: () => apiFetch<{ ok: true; state: ControlSnapshot }>("/control/offline/stop", { method: "POST" }),
+  spawnLocalSubagent: (body: {
+    role: string;
+    prompt: string;
+    task_id?: string;
+    difficulty?: TaskDifficulty;
+    priority?: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+    coding_app?: CodingAppId;
+    model?: string;
+    mode?: "auto-cli" | "gui-only";
+    open_gui?: boolean;
+    force?: boolean;
+  }) =>
+    apiFetch<{ ok: true; state: ControlSnapshot }>("/control/offline/subagents/spawn", {
+      method: "POST",
+      body: JSON.stringify(body)
+    }),
+  stopLocalSubagent: (subagentId: string) =>
+    apiFetch<{ ok: true; state: ControlSnapshot }>(
+      `/control/offline/subagents/${encodeURIComponent(subagentId)}/stop`,
+      { method: "POST" }
+    ),
+  openSubagentInApp: (subagentId: string, appId?: CodingAppId) =>
+    apiFetch<{ ok: boolean; launched: boolean; detail: string }>(
+      `/control/offline/subagents/${encodeURIComponent(subagentId)}/open-app`,
+      { method: "POST", body: JSON.stringify({ appId }) }
+    ),
+  listLocalWorktrees: () =>
+    apiFetch<{ ok: true; worktrees: LocalWorktreeSummary[]; baseBranch: string; headSha: string }>(
+      "/control/offline/worktrees"
+    ),
+  getLocalWorktreeDiff: (worktreePath: string) =>
+    apiFetch<{ ok: true; diff: WorktreeDetailedDiff }>("/control/offline/worktrees/diff", {
+      method: "POST",
+      body: JSON.stringify({ worktreePath })
+    }),
+  mergeLocalWorktree: (body: {
+    branchName: string;
+    taskId?: string;
+    worktreePath?: string;
+    method?: "squash" | "merge";
+    commitMessage?: string;
+  }) =>
+    apiFetch<{ ok: true; head_sha?: string; target_branch?: string; state: ControlSnapshot }>(
+      "/control/offline/worktrees/merge",
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+  discardLocalWorktree: (body: { taskId?: string; worktreePath: string; branchName?: string }) =>
+    apiFetch<{ ok: true; state: ControlSnapshot }>("/control/offline/worktrees/discard", {
+      method: "POST",
+      body: JSON.stringify(body)
+    }),
+  pushLocalGit: (body: { remote?: string; branch?: string } = {}) =>
+    apiFetch<{ ok: boolean; branch: string; output: string }>("/control/offline/git/push", {
+      method: "POST",
+      body: JSON.stringify(body)
+    }),
+  updateOfflineLimits: (body: {
+    maxSubagents?: number | "auto";
+    reserveRamMb?: number;
+    autoMerge?: boolean;
+    enabledApps?: CodingAppId[];
+  }) =>
+    apiFetch<{ ok: true; state: ControlSnapshot }>("/control/offline/limits", {
+      method: "PATCH",
+      body: JSON.stringify(body)
+    })
 };
 
 export async function subscribeControlEvents(handlers: {
