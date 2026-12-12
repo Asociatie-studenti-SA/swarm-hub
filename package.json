@@ -1,0 +1,22 @@
+{
+  "name": "swarmhub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SwarmHub: Cross-platform multi-laptop AI agent swarm orchestration desktop app (Windows & Linux)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "workspaces": [
+    "packages/core",
+    "apps/desktop"
+  ],
+  "scripts": {
+    "build": "npm --workspace=@swarmhub/core run build && npm --workspace=@swarmhub/core run bundle && npm --workspace=@swarmhub/desktop run build",
+    "typecheck": "npm --workspace=@swarmhub/core run typecheck && npm --workspace=@swarmhub/desktop run typecheck",
+    "test": "npm --workspace=@swarmhub/core run test",
+    "dev": "node scripts/dev.mjs",
+    "tauri:dev": "npm --workspace=@swarmhub/core run build && npm --workspace=@swarmhub/core run bundle && npm --workspace=@swarmhub/desktop run tauri:dev",
+    "tauri:build": "npm --workspace=@swarmhub/core run build && npm --workspace=@swarmhub/core run bundle && npm --workspace=@swarmhub/desktop run tauri:build"
+  }
+}

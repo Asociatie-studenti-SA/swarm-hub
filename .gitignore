@@ -1,0 +1,16 @@
+node_modules/
+dist/
+apps/desktop/dist/
+apps/desktop/src-tauri/target/
+data/
+.mcp.json
+.kiro/
+.cursor/
+.swarmhub-state.json
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.local
+.DS_Store
+Thumbs.db
