@@ -1,5 +1,5 @@
-import { Terminal } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { Check, Copy, Terminal } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { RunnerLogEntry } from "../lib/types";
 
 interface TerminalFeedProps {
@@ -11,43 +11,66 @@ interface TerminalFeedProps {
 
 export function TerminalFeed({
   logs,
-  title = "Live Stream",
+  title = "Console Output",
   heightClass = "h-64",
-  emptyText = "Waiting for output..."
+  emptyText = "No output recorded yet."
 }: TerminalFeedProps) {
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs.length]);
 
+  const handleCopy = async () => {
+    const text = logs
+      .map((l) => `${new Date(l.created_at).toLocaleTimeString([], { hour12: false })} [${l.job_id}] ${l.line}`)
+      .join("\n");
+    await navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
   return (
-    <div className="flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-[#060911]">
-      <div className="flex items-center justify-between border-b border-slate-800/80 bg-[#0b1120] px-3 py-2">
-        <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
-          <Terminal className="h-3.5 w-3.5 text-cyan-400" />
+    <div className="apple-console">
+      <div className="apple-console-header">
+        <div className="flex items-center gap-2 font-medium">
+          <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{title}</span>
         </div>
-        <span className="font-mono text-[10px] text-slate-500">{logs.length} lines</span>
+        <div className="flex items-center gap-3">
+          <span className="font-mono text-[11px] opacity-75">{logs.length} lines</span>
+          {logs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              aria-label="Copy console output"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] hover:bg-white/10"
+            >
+              {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+              <span>{copied ? "Copied" : "Copy"}</span>
+            </button>
+          )}
+        </div>
       </div>
-      <div className={`${heightClass} overflow-y-auto p-3 font-mono text-xs leading-relaxed`}>
+      <div className={`${heightClass} overflow-y-auto p-3 font-mono text-[12px] leading-relaxed`}>
         {logs.length === 0 ? (
-          <div className="text-slate-600">{emptyText}</div>
+          <div className="opacity-50">{emptyText}</div>
         ) : (
           logs.map((entry, i) => {
             const color =
               entry.stream === "stderr"
-                ? "text-rose-400"
+                ? "#ff6961"
                 : entry.stream === "system"
-                  ? "text-cyan-400"
-                  : "text-slate-200";
+                  ? "#64d2ff"
+                  : "#f4f4f5";
             return (
               <div key={`${entry.created_at}-${i}`} className="flex gap-2 whitespace-pre-wrap break-all">
-                <span className="shrink-0 text-slate-600">
+                <span className="shrink-0 opacity-45">
                   {new Date(entry.created_at).toLocaleTimeString([], { hour12: false })}
                 </span>
-                <span className="shrink-0 text-slate-500">[{entry.job_id}]</span>
-                <span className={color}>{entry.line}</span>
+                <span className="shrink-0 opacity-65">[{entry.job_id}]</span>
+                <span style={{ color }}>{entry.line}</span>
               </div>
             );
           })

@@ -31,6 +31,7 @@ export function App() {
   const [workerLogs, setWorkerLogs] = useState<RunnerLogEntry[]>([]);
   const [recentSessions, setRecentSessions] = useState<RecentSessionItem[]>(() => loadRecent());
   const [prefill, setPrefill] = useState<{ sessionName?: string; repoUrl?: string }>({});
+  const [joinInvitePrefill, setJoinInvitePrefill] = useState<string | undefined>(undefined);
 
   const refreshDoctor = async () => {
     setDoctorLoading(true);
@@ -38,7 +39,7 @@ export function App() {
       const rep = await controlApi.getDoctor();
       setDoctor(rep);
     } catch {
-      // Ignore if control server still booting
+      // Ignore if control server is still booting
     } finally {
       setDoctorLoading(false);
     }
@@ -104,7 +105,10 @@ export function App() {
         setPrefill({});
         setRoute("create");
       }}
-      onJoin={() => setRoute("join")}
+      onJoin={(inviteCode) => {
+        setJoinInvitePrefill(inviteCode);
+        setRoute("join");
+      }}
       onOpenDoctor={() => setDoctorOpen(true)}
       onSelectRecent={(item) => {
         setPrefill({ sessionName: item.sessionName, repoUrl: item.repoUrl });
@@ -151,6 +155,7 @@ export function App() {
       <JoinPage
         doctor={doctor}
         controlState={controlState}
+        initialInviteCode={joinInvitePrefill}
         onBack={() => setRoute("landing")}
         onCancelWait={handleStopWorker}
       />

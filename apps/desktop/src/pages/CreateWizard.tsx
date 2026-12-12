@@ -1,21 +1,12 @@
-import {
-  ArrowLeft,
-  Cloud,
-  FileText,
-  FolderOpen,
-  GitBranch,
-  Globe,
-  KeyRound,
-  Network,
-  Play,
-  Plus,
-  RefreshCw,
-  Shield,
-  Terminal,
-  Upload,
-  Wifi
-} from "lucide-react";
+import { ChevronLeft, FolderOpen, Plus, RefreshCw, Upload } from "lucide-react";
 import { useEffect, useState, type ChangeEvent, type DragEvent } from "react";
+import {
+  AppleRow,
+  AppleSection,
+  AppleSegmentedControl,
+  AppleSheet,
+  AppleSwitch
+} from "../components/apple/Primitives";
 import { PipelineEditor, makePipelinePreset } from "../components/PipelineEditor";
 import { controlApi, pickFolderNative } from "../lib/api";
 import type {
@@ -59,7 +50,7 @@ export function CreateWizard({
   const [repos, setRepos] = useState<GitHubRepoItem[]>([]);
   const [loadingRepos, setLoadingRepos] = useState(false);
 
-  const [showNewRepo, setShowNewRepo] = useState(false);
+  const [newRepoSheetOpen, setNewRepoSheetOpen] = useState(false);
   const [newRepoName, setNewRepoName] = useState("");
   const [newRepoPrivate, setNewRepoPrivate] = useState(false);
   const [creatingRepo, setCreatingRepo] = useState(false);
@@ -110,7 +101,7 @@ export function CreateWizard({
       const res = await controlApi.listGitHubRepos();
       setRepos(res.repos);
     } catch {
-      // Ignore if gh not authenticated
+      // ignore if gh is not signed in
     } finally {
       setLoadingRepos(false);
     }
@@ -152,7 +143,7 @@ export function CreateWizard({
         isPrivate: newRepoPrivate
       });
       setRepoUrl(res.repo.url);
-      setShowNewRepo(false);
+      setNewRepoSheetOpen(false);
       setNewRepoName("");
       await loadRepos();
     } catch (err) {
@@ -219,111 +210,69 @@ export function CreateWizard({
   };
 
   return (
-    <div className="min-h-screen bg-[#090d16] pb-16">
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-800 bg-[#0b101d]/95 px-6 py-3.5 backdrop-blur">
+    <div className="min-h-screen pb-16">
+      <header className="glass apple-toolbar">
         <div className="flex items-center gap-3">
-          <button
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Back
+          <button type="button" onClick={onBack} className="apple-btn apple-btn--plain">
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            <span>Back</span>
           </button>
-          <div>
-            <h1 className="text-base font-bold text-white">Create Swarm Session</h1>
-            <p className="text-xs text-slate-400">Configure repository, README brief, pipeline, network, and orchestrator</p>
-          </div>
+          <h1 className="text-[16px] font-semibold text-[var(--label)]">New Swarm Session</h1>
         </div>
         <button
+          type="button"
           onClick={() => void handleLaunch()}
           disabled={launching}
           data-testid="launch-swarm-btn"
-          className="inline-flex items-center gap-2 rounded-xl bg-cyan-400 px-5 py-2 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:opacity-50"
+          className="apple-btn apple-btn--prominent"
         >
-          <Play className="h-4 w-4 fill-current" />
-          <span>{launching ? "Starting Hub..." : "Launch Swarm Hub"}</span>
+          {launching ? "Starting Hub..." : "Launch Swarm"}
         </button>
       </header>
 
-      <main className="mx-auto grid max-w-7xl gap-6 px-6 pt-6 lg:grid-cols-[1fr_320px]">
-        <div className="space-y-6">
-          {error && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
-              {error}
-            </div>
-          )}
+      <main className="mx-auto max-w-[740px] space-y-7 px-5 pt-6">
+        {error && (
+          <div
+            className="rounded-[12px] px-4 py-3 text-[13px]"
+            style={{
+              background: "var(--bg-cell)",
+              border: "0.5px solid var(--red)",
+              color: "var(--red-text)"
+            }}
+          >
+            {error}
+          </div>
+        )}
 
-          {/* 1. Repository & Session */}
-          <section className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                <GitBranch className="h-4 w-4 text-cyan-400" />
-                <span>1. Target Repository &amp; Session</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowNewRepo((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-xs font-medium text-cyan-300 hover:bg-cyan-500/20"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                New GitHub Repo
-              </button>
-            </div>
-
-            {showNewRepo && (
-              <div className="mb-4 flex flex-wrap items-end gap-3 rounded-xl border border-cyan-500/30 bg-[#090d16] p-3.5">
-                <label className="flex-1 text-xs">
-                  <span className="text-slate-400">Repo Name (or org/name)</span>
-                  <input
-                    type="text"
-                    placeholder="my-hackathon-app"
-                    value={newRepoName}
-                    onChange={(e) => setNewRepoName(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-white focus:border-cyan-400 focus:outline-none"
-                  />
-                </label>
-                <label className="flex items-center gap-2 pb-2 text-xs text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={newRepoPrivate}
-                    onChange={(e) => setNewRepoPrivate(e.target.checked)}
-                    className="accent-cyan-400"
-                  />
-                  Private
-                </label>
-                <button
-                  type="button"
-                  onClick={() => void handleCreateRepo()}
-                  disabled={creatingRepo}
-                  className="rounded-lg bg-cyan-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-300"
-                >
-                  {creatingRepo ? "Creating..." : "Create on GitHub"}
-                </button>
-              </div>
-            )}
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="text-xs">
-                <span className="font-medium text-slate-300">Session Name</span>
-                <input
-                  type="text"
-                  value={sessionName}
-                  onChange={(e) => setSessionName(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-800 bg-[#090d16] px-3.5 py-2 text-sm text-white focus:border-cyan-400 focus:outline-none"
-                />
-              </label>
-
-              <div className="text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-slate-300">Pick from your GitHub Repos</span>
-                  <button
-                    type="button"
-                    onClick={() => void loadRepos()}
-                    className="text-cyan-400 hover:text-cyan-300"
-                  >
-                    <RefreshCw className={`inline h-3 w-3 ${loadingRepos ? "animate-spin" : ""}`} />
-                  </button>
-                </div>
+        <AppleSection
+          title="Repository"
+          action={
+            <button
+              type="button"
+              onClick={() => setNewRepoSheetOpen(true)}
+              className="apple-btn apple-btn--plain"
+              style={{ minHeight: "22px", fontSize: "12px" }}
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>New Repo...</span>
+            </button>
+          }
+        >
+          <AppleRow
+            label="Session Name"
+            trailing={
+              <input
+                type="text"
+                value={sessionName}
+                onChange={(e) => setSessionName(e.target.value)}
+                className="apple-field w-64"
+              />
+            }
+          />
+          <AppleRow
+            label="GitHub Repository"
+            trailing={
+              <div className="flex items-center gap-2">
                 <select
                   value=""
                   onChange={(e) => {
@@ -332,10 +281,10 @@ export function CreateWizard({
                     setRepoUrl(url);
                     void handleFetchReadme(url);
                   }}
-                  className="mt-1.5 w-full rounded-xl border border-slate-800 bg-[#090d16] px-3 py-2 text-sm text-slate-200 focus:border-cyan-400 focus:outline-none"
+                  className="apple-select w-56"
                 >
                   <option value="">
-                    {repos.length > 0 ? "Select a GitHub repository..." : "No gh repos listed (or enter URL manually)"}
+                    {repos.length > 0 ? "Choose from gh..." : "Enter URL below"}
                   </option>
                   {repos.map((r) => (
                     <option key={r.nameWithOwner} value={r.url}>
@@ -343,409 +292,362 @@ export function CreateWizard({
                     </option>
                   ))}
                 </select>
+                <button
+                  type="button"
+                  onClick={() => void loadRepos()}
+                  aria-label="Refresh GitHub repositories"
+                  className="apple-btn apple-btn--neutral"
+                  style={{ padding: "0 10px" }}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingRepos ? "animate-spin" : ""}`} />
+                </button>
               </div>
-
-              <label className="text-xs sm:col-span-2">
-                <span className="font-medium text-slate-300">GitHub Repository URL (or local git path)</span>
-                <div className="mt-1.5 flex gap-2">
-                  <input
-                    type="text"
-                    placeholder="https://github.com/Asociatie-studenti-SA/swarm-hub"
-                    value={repoUrl}
-                    onChange={(e) => setRepoUrl(e.target.value)}
-                    data-testid="create-repo-url"
-                    className="flex-1 rounded-xl border border-slate-800 bg-[#090d16] px-3.5 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleFetchReadme()}
-                    className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-300 hover:text-white"
-                  >
-                    Load README
-                  </button>
-                </div>
-              </label>
-
-              <label className="text-xs sm:col-span-2">
-                <span className="font-medium text-slate-300">Local Host Workspace Folder (Optional — for local IDE MCP &amp; brief files)</span>
-                <div className="mt-1.5 flex gap-2">
-                  <input
-                    type="text"
-                    placeholder="/home/user/projects/my-repo"
-                    value={localRepoPath}
-                    onChange={(e) => setLocalRepoPath(e.target.value)}
-                    className="flex-1 rounded-xl border border-slate-800 bg-[#090d16] px-3.5 py-2 font-mono text-xs text-slate-200 focus:border-cyan-400 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handlePickLocalFolder()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400/50"
-                  >
-                    <FolderOpen className="h-3.5 w-3.5 text-cyan-400" />
-                    Browse
-                  </button>
-                </div>
-              </label>
-            </div>
-          </section>
-
-          {/* 2. Project Brief & Pipeline */}
-          <section className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5">
-            <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-white">
-              <FileText className="h-4 w-4 text-cyan-400" />
-              <span>2. Project Brief (README.md / Description) &amp; Pipeline</span>
-            </div>
-
-            <div className="mb-5 grid gap-4 md:grid-cols-2">
-              <div className="text-xs">
-                <span className="font-medium text-slate-300">Project Description / Goal (Optional)</span>
-                <textarea
-                  rows={6}
-                  placeholder="Describe what the swarm should build, key constraints, stack preferences, or hackathon goals..."
-                  value={projectDescription}
-                  onChange={(e) => setProjectDescription(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-slate-800 bg-[#090d16] p-3 text-xs text-slate-100 focus:border-cyan-400 focus:outline-none"
-                />
-              </div>
-
-              <div
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={handleDropReadme}
-                className="flex flex-col text-xs"
+            }
+          />
+          <div className="apple-list-row apple-list-row--stack">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[14px] font-medium text-[var(--label)]">Repository URL</span>
+              <button
+                type="button"
+                onClick={() => void handleFetchReadme()}
+                className="apple-btn apple-btn--tinted"
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-medium text-slate-300">README.md Context (Optional — Drop or Upload)</span>
-                  <label className="inline-flex cursor-pointer items-center gap-1 text-cyan-400 hover:text-cyan-300">
-                    <Upload className="h-3 w-3" />
-                    <span>Import .md</span>
-                    <input type="file" accept=".md,.txt" onChange={handleFileInput} className="hidden" />
-                  </label>
-                </div>
-                <textarea
-                  rows={6}
-                  placeholder="Paste or drop a README.md file here. Auto-seeded into the Orchestrator prompt..."
-                  value={readmeContent}
-                  onChange={(e) => setReadmeContent(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-dashed border-slate-700 bg-[#090d16] p-3 font-mono text-[11px] text-slate-200 focus:border-cyan-400 focus:outline-none"
+                Load README
+              </button>
+            </div>
+            <input
+              type="text"
+              placeholder="https://github.com/Asociatie-studenti-SA/swarm-hub"
+              value={repoUrl}
+              onChange={(e) => setRepoUrl(e.target.value)}
+              data-testid="create-repo-url"
+              className="apple-field font-mono text-[12px]"
+            />
+          </div>
+          <div className="apple-list-row apple-list-row--stack">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[14px] font-medium text-[var(--label)]">
+                Local Folder <span className="font-normal text-[var(--label-2)]">(optional)</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void handlePickLocalFolder()}
+                className="apple-btn apple-btn--neutral"
+              >
+                <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Browse...</span>
+              </button>
+            </div>
+            <input
+              type="text"
+              placeholder="/home/user/projects/my-repo"
+              value={localRepoPath}
+              onChange={(e) => setLocalRepoPath(e.target.value)}
+              className="apple-field font-mono text-[12px]"
+            />
+          </div>
+        </AppleSection>
+
+        <AppleSection
+          title="Project Brief"
+          footer="Seeded into the Orchestrator prompt so every teammate and judge understands the architecture."
+        >
+          <div className="apple-list-row apple-list-row--stack">
+            <span className="text-[14px] font-medium text-[var(--label)]">
+              Description <span className="font-normal text-[var(--label-2)]">(optional)</span>
+            </span>
+            <textarea
+              rows={3}
+              placeholder="Describe the goal, tech stack, or constraints..."
+              value={projectDescription}
+              onChange={(e) => setProjectDescription(e.target.value)}
+              className="apple-textarea"
+            />
+          </div>
+          <div
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={handleDropReadme}
+            className="apple-list-row apple-list-row--stack"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[14px] font-medium text-[var(--label)]">
+                README.md <span className="font-normal text-[var(--label-2)]">(optional — drop or import)</span>
+              </span>
+              <label className="apple-btn apple-btn--tinted cursor-pointer">
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Import File...</span>
+                <input type="file" accept=".md,.txt" onChange={handleFileInput} className="hidden" />
+              </label>
+            </div>
+            <textarea
+              rows={4}
+              placeholder="Paste or drop a README.md file..."
+              value={readmeContent}
+              onChange={(e) => setReadmeContent(e.target.value)}
+              className="apple-textarea font-mono text-[12px]"
+            />
+          </div>
+          <AppleRow
+            label="Write ORCHESTRATOR_README.md"
+            subtitle="Save brief into the local repository folder on launch"
+            trailing={
+              <AppleSwitch
+                checked={scaffoldBrief}
+                onChange={setScaffoldBrief}
+                ariaLabel="Write ORCHESTRATOR_README.md"
+              />
+            }
+          />
+        </AppleSection>
+
+        <section className="space-y-4">
+          <div className="apple-list-header">
+            <span>Pipeline</span>
+          </div>
+          <PipelineEditor value={pipeline} onChange={setPipeline} />
+        </section>
+
+        <AppleSection title="Connectivity & Access">
+          <AppleRow
+            label="Network Transport"
+            subtitle={networks?.lan[0] ? `Local IP: ${networks.lan[0]}` : undefined}
+            trailing={
+              <AppleSegmentedControl<ConnectivityMode>
+                ariaLabel="Network Transport"
+                value={connectivityMode}
+                onChange={setConnectivityMode}
+                options={[
+                  { value: "lan", label: "LAN" },
+                  { value: "cloudflare", label: "Cloudflare" },
+                  { value: "ssh-reverse", label: "SSH -R" },
+                  { value: "tailscale", label: "Tailscale" }
+                ]}
+              />
+            }
+          />
+
+          {connectivityMode === "ssh-reverse" && (
+            <div className="apple-list-row apple-list-row--stack">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <input
+                  type="text"
+                  placeholder="SSH Host or ~/.ssh/config alias"
+                  value={sshConfig.host}
+                  onChange={(e) => setSshConfig({ ...sshConfig, host: e.target.value })}
+                  className="apple-field"
+                />
+                <input
+                  type="text"
+                  placeholder="SSH User (e.g. ubuntu)"
+                  value={sshConfig.user || ""}
+                  onChange={(e) => setSshConfig({ ...sshConfig, user: e.target.value })}
+                  className="apple-field"
+                />
+                <input
+                  type="number"
+                  placeholder="Remote Port (8787)"
+                  value={sshConfig.remotePort || 8787}
+                  onChange={(e) => setSshConfig({ ...sshConfig, remotePort: Number(e.target.value) })}
+                  className="apple-field font-mono"
+                />
+                <input
+                  type="text"
+                  placeholder="Identity Key Path (optional)"
+                  value={sshConfig.keyPath || ""}
+                  onChange={(e) => setSshConfig({ ...sshConfig, keyPath: e.target.value })}
+                  className="apple-field font-mono text-[12px]"
+                />
+                <input
+                  type="text"
+                  placeholder="Public Base URL (optional)"
+                  value={sshConfig.publicBaseUrl || ""}
+                  onChange={(e) => setSshConfig({ ...sshConfig, publicBaseUrl: e.target.value })}
+                  className="apple-field font-mono text-[12px] sm:col-span-2"
                 />
               </div>
             </div>
+          )}
 
-            <label className="mb-5 flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-              <input
-                type="checkbox"
-                checked={scaffoldBrief}
-                onChange={(e) => setScaffoldBrief(e.target.checked)}
-                className="accent-cyan-400"
+          {connectivityMode === "tailscale" && (
+            <AppleRow
+              label="Tailscale / ZeroTier IP"
+              trailing={
+                <input
+                  type="text"
+                  placeholder="100.x.y.z"
+                  value={tailscaleIp}
+                  onChange={(e) => setTailscaleIp(e.target.value)}
+                  className="apple-field w-48 font-mono"
+                />
+              }
+            />
+          )}
+
+          <AppleRow
+            label="Worker Approval"
+            trailing={
+              <AppleSegmentedControl<ApprovalPolicy>
+                ariaLabel="Worker Approval"
+                value={approvalPolicy}
+                onChange={setApprovalPolicy}
+                options={[
+                  { value: "manual", label: "Manual" },
+                  { value: "pin", label: "6-Digit PIN" },
+                  { value: "github-collaborator", label: "GitHub" }
+                ]}
               />
-              <span>Write <code>ORCHESTRATOR_README.md</code> into local repo directory on start</span>
-            </label>
+            }
+          />
 
-            <PipelineEditor value={pipeline} onChange={setPipeline} />
-          </section>
+          {approvalPolicy === "pin" && (
+            <AppleRow
+              label="Custom PIN"
+              subtitle="Leave blank to generate a random 6-digit PIN"
+              trailing={
+                <input
+                  type="text"
+                  maxLength={6}
+                  placeholder="Auto"
+                  value={customPin}
+                  onChange={(e) => setCustomPin(e.target.value)}
+                  className="apple-field w-28 text-center font-mono tracking-widest"
+                />
+              }
+            />
+          )}
+        </AppleSection>
 
-          {/* 3. Network Connectivity & Access Policy */}
-          <section className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5">
-            <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-white">
-              <Network className="h-4 w-4 text-cyan-400" />
-              <span>3. Network Connectivity &amp; Security</span>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {[
-                {
-                  id: "lan" as const,
-                  title: "LAN Auto-Discovery",
-                  desc: `Local Wi-Fi UDP (${networks?.lan[0] || "auto"})`,
-                  icon: Wifi
-                },
-                {
-                  id: "cloudflare" as const,
-                  title: "Cloudflare Tunnel",
-                  desc: "Zero-account public HTTPS URL",
-                  icon: Cloud
-                },
-                {
-                  id: "ssh-reverse" as const,
-                  title: "SSH Reverse (-R)",
-                  desc: "Expose via your VPS / jump host",
-                  icon: Terminal
-                },
-                {
-                  id: "tailscale" as const,
-                  title: "Tailscale / Mesh",
-                  desc: networks?.tailscale ? `Detected ${networks.tailscale}` : "Enter VPN IP",
-                  icon: Globe
-                }
-              ].map((opt) => {
-                const Icon = opt.icon;
-                const active = connectivityMode === opt.id;
+        <AppleSection title="Orchestrator">
+          <div className="apple-list-row apple-list-row--stack">
+            <div className="text-[14px] font-medium text-[var(--label)]">External IDE MCP Configs</div>
+            <div className="flex flex-wrap gap-2">
+              {IDE_OPTIONS.map((ide) => {
+                const active = externalIdes.includes(ide.id);
                 return (
                   <button
-                    key={opt.id}
+                    key={ide.id}
                     type="button"
-                    onClick={() => setConnectivityMode(opt.id)}
-                    className={`rounded-xl border p-3.5 text-left transition ${
-                      active
-                        ? "border-cyan-400 bg-cyan-500/10"
-                        : "border-slate-800 bg-[#0b1120] hover:border-slate-700"
-                    }`}
+                    onClick={() => toggleIde(ide.id)}
+                    aria-pressed={active}
+                    className={`apple-btn ${active ? "apple-btn--tinted" : "apple-btn--neutral"}`}
                   >
-                    <Icon className={`h-4 w-4 ${active ? "text-cyan-300" : "text-slate-400"}`} />
-                    <div className="mt-2 text-xs font-semibold text-white">{opt.title}</div>
-                    <div className="mt-0.5 text-[11px] text-slate-400">{opt.desc}</div>
+                    {ide.label}
                   </button>
                 );
               })}
             </div>
+          </div>
 
-            {connectivityMode === "ssh-reverse" && (
-              <div className="mt-4 grid gap-3 rounded-xl border border-slate-800 bg-[#090d16] p-4 sm:grid-cols-3">
-                <label className="text-xs">
-                  <span className="text-slate-400">SSH Host (or ~/.ssh/config alias)</span>
-                  <input
-                    type="text"
-                    placeholder="vps.example.com"
-                    value={sshConfig.host}
-                    onChange={(e) => setSshConfig({ ...sshConfig, host: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                  />
-                </label>
-                <label className="text-xs">
-                  <span className="text-slate-400">SSH User</span>
-                  <input
-                    type="text"
-                    value={sshConfig.user || ""}
-                    onChange={(e) => setSshConfig({ ...sshConfig, user: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                  />
-                </label>
-                <label className="text-xs">
-                  <span className="text-slate-400">Remote Bind Port</span>
-                  <input
-                    type="number"
-                    value={sshConfig.remotePort || 8787}
-                    onChange={(e) => setSshConfig({ ...sshConfig, remotePort: Number(e.target.value) })}
-                    className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                  />
-                </label>
-                <label className="text-xs sm:col-span-2">
-                  <span className="text-slate-400">Public Base URL (optional, e.g. https://hub.mydomain.com)</span>
-                  <input
-                    type="text"
-                    placeholder="http://vps.example.com:8787"
-                    value={sshConfig.publicBaseUrl || ""}
-                    onChange={(e) => setSshConfig({ ...sshConfig, publicBaseUrl: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                  />
-                </label>
-                <label className="text-xs">
-                  <span className="text-slate-400">Identity Key Path (optional)</span>
-                  <input
-                    type="text"
-                    placeholder="~/.ssh/id_ed25519"
-                    value={sshConfig.keyPath || ""}
-                    onChange={(e) => setSshConfig({ ...sshConfig, keyPath: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
-                  />
-                </label>
-              </div>
-            )}
+          <AppleRow
+            label="Launch In-App Orchestrator CLI"
+            subtitle="Starts a local AI CLI automatically with your brief and pipeline"
+            trailing={
+              <AppleSwitch
+                checked={orchCliEnabled}
+                onChange={setOrchCliEnabled}
+                ariaLabel="Launch In-App Orchestrator CLI"
+              />
+            }
+          />
 
-            {connectivityMode === "tailscale" && (
-              <div className="mt-4 rounded-xl border border-slate-800 bg-[#090d16] p-3.5 text-xs">
-                <label>
-                  <span className="text-slate-400">Tailscale / ZeroTier IP Address</span>
-                  <input
-                    type="text"
-                    placeholder="100.x.y.z"
-                    value={tailscaleIp}
-                    onChange={(e) => setTailscaleIp(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-white"
-                  />
-                </label>
-              </div>
-            )}
-
-            <div className="mt-4 grid gap-3 sm:grid-cols-3">
-              {[
-                { id: "manual" as const, label: "Host Manual Approval", desc: "Click Approve on Host for each joining worker" },
-                { id: "pin" as const, label: "6-Digit PIN Auto-Approve", desc: "Workers with the PIN join immediately" },
-                {
-                  id: "github-collaborator" as const,
-                  label: "GitHub Collaborator Auto",
-                  desc: "Auto-approve teammates with push access on repo"
+          {orchCliEnabled && (
+            <>
+              <AppleRow
+                label="CLI Adapter"
+                trailing={
+                  <select
+                    value={orchCliAdapter}
+                    onChange={(e) => setOrchCliAdapter(e.target.value as CliAdapterId)}
+                    className="apple-select w-48"
+                  >
+                    {["kiro-cli", "claude", "codex", "gemini", "cursor-agent", "opencode", "custom"].map((id) => (
+                      <option key={id} value={id}>
+                        {id}
+                      </option>
+                    ))}
+                  </select>
                 }
-              ].map((pol) => (
-                <button
-                  key={pol.id}
-                  type="button"
-                  onClick={() => setApprovalPolicy(pol.id)}
-                  className={`rounded-xl border p-3 text-left text-xs ${
-                    approvalPolicy === pol.id
-                      ? "border-emerald-400/70 bg-emerald-500/10"
-                      : "border-slate-800 bg-[#0b1120] hover:border-slate-700"
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 font-semibold text-white">
-                    <KeyRound className="h-3.5 w-3.5 text-emerald-400" />
-                    {pol.label}
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-400">{pol.desc}</p>
-                </button>
-              ))}
-            </div>
-
-            {approvalPolicy === "pin" && (
-              <div className="mt-3 flex items-center gap-3 text-xs">
-                <span className="text-slate-400">Custom PIN (leave blank to auto-generate):</span>
-                <input
-                  type="text"
-                  maxLength={6}
-                  placeholder="482910"
-                  value={customPin}
-                  onChange={(e) => setCustomPin(e.target.value)}
-                  className="w-28 rounded-lg border border-slate-700 bg-[#090d16] px-2.5 py-1 font-mono text-amber-300"
-                />
-              </div>
-            )}
-          </section>
-
-          {/* 4. Hybrid Orchestrator */}
-          <section className="rounded-2xl border border-slate-800 bg-[#0e1526] p-5">
-            <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-white">
-              <Shield className="h-4 w-4 text-cyan-400" />
-              <span>4. Hybrid Orchestrator Mode</span>
-            </div>
-
-            <div className="space-y-4 text-xs">
-              <div>
-                <div className="font-medium text-slate-300">Auto-Configure MCP for External IDEs (when local repo folder is set)</div>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {IDE_OPTIONS.map((ide) => {
-                    const checked = externalIdes.includes(ide.id);
-                    return (
-                      <button
-                        key={ide.id}
-                        type="button"
-                        onClick={() => toggleIde(ide.id)}
-                        className={`rounded-lg border px-3 py-1.5 font-medium transition ${
-                          checked
-                            ? "border-cyan-400/60 bg-cyan-500/15 text-cyan-200"
-                            : "border-slate-800 bg-[#090d16] text-slate-400"
-                        }`}
-                      >
-                        {ide.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-slate-800 bg-[#090d16] p-4">
-                <label className="flex cursor-pointer items-center justify-between">
-                  <div>
-                    <span className="font-semibold text-white">Auto-Launch In-App Orchestrator AI CLI</span>
-                    <p className="text-[11px] text-slate-400">
-                      Spawns a local AI CLI inside SwarmHub seeded with your pipeline and README brief.
-                    </p>
-                  </div>
+              />
+              <AppleRow
+                label="Model Override"
+                trailing={
                   <input
-                    type="checkbox"
-                    checked={orchCliEnabled}
-                    onChange={(e) => setOrchCliEnabled(e.target.checked)}
-                    className="h-4 w-4 accent-cyan-400"
+                    type="text"
+                    placeholder="Default"
+                    value={orchCliModel}
+                    onChange={(e) => setOrchCliModel(e.target.value)}
+                    className="apple-field w-48"
                   />
-                </label>
+                }
+              />
+              {orchCliAdapter === "custom" && (
+                <AppleRow
+                  label="Custom Command"
+                  trailing={
+                    <input
+                      type="text"
+                      placeholder="my-agent {{prompt}}"
+                      value={orchCustomCmd}
+                      onChange={(e) => setOrchCustomCmd(e.target.value)}
+                      className="apple-field w-64 font-mono text-[12px]"
+                    />
+                  }
+                />
+              )}
+            </>
+          )}
+        </AppleSection>
+      </main>
 
-                {orchCliEnabled && (
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    <label>
-                      <span className="text-slate-400">Orchestrator CLI Adapter</span>
-                      <select
-                        value={orchCliAdapter}
-                        onChange={(e) => setOrchCliAdapter(e.target.value as CliAdapterId)}
-                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-white"
-                      >
-                        {["kiro-cli", "claude", "codex", "gemini", "cursor-agent", "opencode", "custom"].map((id) => (
-                          <option key={id} value={id}>
-                            {id}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      <span className="text-slate-400">Model Override (optional)</span>
-                      <input
-                        type="text"
-                        placeholder="e.g. claude-sonnet-4"
-                        value={orchCliModel}
-                        onChange={(e) => setOrchCliModel(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-white"
-                      />
-                    </label>
-                    {orchCliAdapter === "custom" && (
-                      <label className="sm:col-span-2">
-                        <span className="text-slate-400">Custom Command Template</span>
-                        <input
-                          type="text"
-                          placeholder="my-agent --prompt {{prompt}}"
-                          value={orchCustomCmd}
-                          onChange={(e) => setOrchCustomCmd(e.target.value)}
-                          className="mt-1 w-full rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-white"
-                        />
-                      </label>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </section>
-        </div>
-
-        {/* Summary Rail */}
-        <aside className="h-fit space-y-4 rounded-2xl border border-slate-800 bg-[#0e1526] p-5 lg:sticky lg:top-20">
-          <h2 className="text-sm font-bold text-white">Launch Summary</h2>
-          <dl className="space-y-2.5 text-xs">
-            <div>
-              <dt className="text-slate-500">Session</dt>
-              <dd className="font-medium text-slate-200">{sessionName || "SwarmHub Session"}</dd>
-            </div>
-            <div>
-              <dt className="text-slate-500">Repository</dt>
-              <dd className="truncate font-mono text-cyan-300">{repoUrl || "(none set yet)"}</dd>
-            </div>
-            <div>
-              <dt className="text-slate-500">Pipeline Preset</dt>
-              <dd className="font-medium text-emerald-300">
-                {pipeline.preset} ({pipeline.stages.filter((s) => s.enabled).length} stages)
-              </dd>
-            </div>
-            <div>
-              <dt className="text-slate-500">Judges &amp; Threshold</dt>
-              <dd className="font-mono text-slate-200">
-                {pipeline.judgeCount} judges · ≥ {pipeline.scoreThreshold}/10
-              </dd>
-            </div>
-            <div>
-              <dt className="text-slate-500">Connectivity</dt>
-              <dd className="font-medium text-slate-200">{connectivityMode}</dd>
-            </div>
-            <div>
-              <dt className="text-slate-500">Security Policy</dt>
-              <dd className="font-medium text-slate-200">{approvalPolicy}</dd>
-            </div>
-          </dl>
+      <AppleSheet
+        open={newRepoSheetOpen}
+        onClose={() => setNewRepoSheetOpen(false)}
+        title="New GitHub Repository"
+        subtitle="Creates a repository via GitHub CLI (gh)"
+        maxWidth="max-w-md"
+      >
+        <AppleSection>
+          <AppleRow
+            label="Name"
+            trailing={
+              <input
+                type="text"
+                placeholder="my-swarm-project"
+                value={newRepoName}
+                onChange={(e) => setNewRepoName(e.target.value)}
+                className="apple-field w-56"
+              />
+            }
+          />
+          <AppleRow
+            label="Private Repository"
+            trailing={
+              <AppleSwitch
+                checked={newRepoPrivate}
+                onChange={setNewRepoPrivate}
+                ariaLabel="Private Repository"
+              />
+            }
+          />
+        </AppleSection>
+        <div className="flex justify-end gap-2">
           <button
             type="button"
-            onClick={() => void handleLaunch()}
-            disabled={launching}
-            className="w-full rounded-xl bg-cyan-400 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-cyan-300 disabled:opacity-50"
+            onClick={() => setNewRepoSheetOpen(false)}
+            className="apple-btn apple-btn--neutral"
           >
-            {launching ? "Starting Hub..." : "Launch Swarm Hub"}
+            Cancel
           </button>
-        </aside>
-      </main>
+          <button
+            type="button"
+            onClick={() => void handleCreateRepo()}
+            disabled={creatingRepo || !newRepoName.trim()}
+            className="apple-btn apple-btn--prominent"
+          >
+            {creatingRepo ? "Creating..." : "Create Repository"}
+          </button>
+        </div>
+      </AppleSheet>
     </div>
   );
 }

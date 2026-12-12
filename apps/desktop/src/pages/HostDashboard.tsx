@@ -1,21 +1,11 @@
 import {
-  Activity,
   Bot,
-  CheckCircle2,
   Cpu,
-  Database,
   ExternalLink,
   GitPullRequest,
   Layers,
-  Lock,
-  MessageSquare,
-  Play,
   Plus,
   RefreshCw,
-  Scale,
-  Send,
-  Skull,
-  Square,
   Terminal
 } from "lucide-react";
 import { useState } from "react";
@@ -24,6 +14,7 @@ import { JoinApprovalBanner } from "../components/JoinApprovalBanner";
 import { PipelineEditor } from "../components/PipelineEditor";
 import { TerminalFeed } from "../components/TerminalFeed";
 import { TopBar } from "../components/TopBar";
+import { AppleRow, AppleSection, AppleSheet, StatusDot } from "../components/apple/Primitives";
 import { controlApi, openExternalUrl } from "../lib/api";
 import type {
   CliAdapterId,
@@ -55,12 +46,13 @@ export function HostDashboard({
   onStopHost
 }: HostDashboardProps) {
   const [tab, setTab] = useState<HostTab>("topology");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Task creation state
-  const [showNewTask, setShowNewTask] = useState(false);
+  // Task creation sheet
+  const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDesc, setTaskDesc] = useState("");
   const [taskRole, setTaskRole] = useState("frontend");
@@ -132,781 +124,898 @@ export function HostDashboard({
       });
       setTaskTitle("");
       setTaskDesc("");
-      setShowNewTask(false);
+      setNewTaskOpen(false);
       notify("Task created on Swarm Board.");
     });
 
   const activePipeline = draftPipeline || snap.pipeline?.config || null;
 
+  const swarmGroup = [
+    { id: "topology" as const, label: "Machines", count: snap.laptops.length, icon: Cpu },
+    { id: "tasks" as const, label: "Tasks & Locks", count: snap.active_tasks.length, icon: Layers },
+    { id: "judges" as const, label: "Pull Requests", count: snap.judge_runs.length, icon: GitPullRequest }
+  ];
+  const controlGroup = [
+    { id: "orchestrator" as const, label: "Orchestrator", count: snap.open_decisions.length, icon: Bot },
+    { id: "logs" as const, label: "Logs & Pipeline", count: 0, icon: Terminal }
+  ];
+
+  const agentTone = (status: string): "ok" | "busy" | "warn" | "error" | "idle" => {
+    if (status === "ONLINE") return "ok";
+    if (status === "BUSY") return "busy";
+    if (status === "IDLE") return "idle";
+    return "error";
+  };
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#090d16]">
-      <TopBar
-        title={host.sessionName}
-        subtitle={`${snap.pipeline?.repo_url || "No repo URL"} · main ${snap.contest_state.latest_main_sha ? snap.contest_state.latest_main_sha.slice(0, 7) : "unset"} · Facts v${snap.contest_state.facts_version}`}
-        modeLabel="HOST"
-        connectivityMode={host.connectivityMode}
-        isFrozen={snap.contest_state.is_frozen}
-        onToggleFreeze={() =>
-          void runAction(async () => {
-            await controlApi.setFreeze(!snap.contest_state.is_frozen);
-            notify(snap.contest_state.is_frozen ? "Swarm merges resumed." : "Swarm frozen.");
-          })
-        }
-        onShowInvite={() => setInviteOpen(true)}
-        onOpenDoctor={onOpenDoctor}
-        onLeave={onStopHost}
-        leaveLabel="Stop Hub"
-        doctor={doctor}
-      />
+    <div className={sidebarOpen ? "apple-split apple-split--with-sidebar" : "apple-split"}>
+      {/* Collapsible macOS Liquid Glass Sidebar (max 2 groups, no bottom critical actions) */}
+      {sidebarOpen && (
+        <aside className="apple-sidebar" aria-label="Swarm Navigation">
+          <div>
+            <div className="apple-sidebar-group-title">Swarm</div>
+            <div className="space-y-0.5">
+              {swarmGroup.map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => setTab(item.id)}
+                    className="apple-sidebar-item"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon
+                        className="h-4 w-4"
+                        style={{ color: active ? "var(--accent-text)" : "var(--label-2)" }}
+                        aria-hidden="true"
+                      />
+                      <span>{item.label}</span>
+                    </span>
+                    {item.count > 0 && (
+                      <span className="font-mono text-[12px] text-[var(--label-2)]">{item.count}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-      <JoinApprovalBanner
-        pending={snap.pending_pairings}
-        onApprove={(id) =>
-          void runAction(async () => {
-            await controlApi.approvePairing(id);
-            notify("Worker approved and HMAC credentials issued.");
-          })
-        }
-        onReject={(id) =>
-          void runAction(async () => {
-            await controlApi.rejectPairing(id, "Declined by Host");
-            notify("Worker join request rejected.");
-          })
-        }
-      />
+          <div>
+            <div className="apple-sidebar-group-title">Control</div>
+            <div className="space-y-0.5">
+              {controlGroup.map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => setTab(item.id)}
+                    className="apple-sidebar-item"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon
+                        className="h-4 w-4"
+                        style={{ color: active ? "var(--accent-text)" : "var(--label-2)" }}
+                        aria-hidden="true"
+                      />
+                      <span>{item.label}</span>
+                    </span>
+                    {item.count > 0 && (
+                      <span
+                        className="rounded-full px-1.5 py-0.5 font-mono text-[11px] font-semibold"
+                        style={{ background: "var(--fill-2)", color: "var(--orange-text)" }}
+                      >
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </aside>
+      )}
 
-      {/* Navigation Tabs */}
-      <nav className="border-b border-slate-800 bg-[#0b101d] px-5">
-        <div className="mx-auto flex max-w-7xl flex-wrap gap-1">
-          {[
-            { id: "topology" as const, label: `Machines & Agents (${snap.laptops.length})`, icon: Cpu },
-            { id: "tasks" as const, label: `Tasks & Locks (${snap.active_tasks.length})`, icon: Layers },
-            { id: "judges" as const, label: `PRs & Judges (${snap.judge_runs.length})`, icon: Scale },
-            {
-              id: "orchestrator" as const,
-              label: `Orchestrator & Decisions (${snap.open_decisions.length})`,
-              icon: Bot
-            },
-            { id: "logs" as const, label: "Live Logs & Pipeline", icon: Terminal }
-          ].map((item) => {
-            const Icon = item.icon;
+      {/* Main Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopBar
+          title={host.sessionName}
+          subtitle={`${snap.pipeline?.repo_url || "Local repository"} · main ${snap.contest_state.latest_main_sha ? snap.contest_state.latest_main_sha.slice(0, 7) : "unset"} · Facts v${snap.contest_state.facts_version}`}
+          connectivityMode={host.connectivityMode}
+          isFrozen={snap.contest_state.is_frozen}
+          showSidebarToggle
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onToggleFreeze={() =>
+            void runAction(async () => {
+              await controlApi.setFreeze(!snap.contest_state.is_frozen);
+              notify(snap.contest_state.is_frozen ? "Merges resumed." : "Swarm merges frozen.");
+            })
+          }
+          onShowInvite={() => setInviteOpen(true)}
+          onOpenDoctor={onOpenDoctor}
+          onLeave={onStopHost}
+          leaveLabel="Stop Hub"
+          doctor={doctor}
+        />
+
+        {/* Narrow-viewport Navigation Strip (< 900px or when sidebar collapsed) */}
+        <div
+          className={`flex flex-wrap gap-1 px-5 py-2 ${sidebarOpen ? "md:hidden" : ""}`}
+          style={{
+            background: "var(--bg-cell)",
+            borderBottom: "0.5px solid var(--separator)"
+          }}
+        >
+          {[...swarmGroup, ...controlGroup].map((item) => {
             const active = tab === item.id;
             return (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-semibold transition ${
-                  active
-                    ? "border-cyan-400 text-cyan-300"
-                    : "border-transparent text-slate-400 hover:text-slate-200"
-                }`}
+                className={`apple-btn ${active ? "apple-btn--tinted" : "apple-btn--plain"}`}
               >
-                <Icon className="h-3.5 w-3.5" />
                 {item.label}
+                {item.count > 0 ? ` (${item.count})` : ""}
               </button>
             );
           })}
         </div>
-      </nav>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 space-y-5 p-5">
-        {error && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
-            {error}
-          </div>
-        )}
-        {actionMsg && (
-          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
-            {actionMsg}
-          </div>
-        )}
+        <JoinApprovalBanner
+          pending={snap.pending_pairings}
+          onApprove={(id) =>
+            void runAction(async () => {
+              await controlApi.approvePairing(id);
+              notify("Worker approved.");
+            })
+          }
+          onReject={(id) =>
+            void runAction(async () => {
+              await controlApi.rejectPairing(id, "Declined by Host");
+              notify("Worker request declined.");
+            })
+          }
+        />
 
-        {/* TAB 1: TOPOLOGY & MACHINES */}
-        {tab === "topology" && (
-          <div className="space-y-5">
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {snap.laptops.length === 0 ? (
-                <div className="col-span-full rounded-2xl border border-dashed border-slate-800 bg-[#0e1526]/60 p-8 text-center">
-                  <Activity className="mx-auto h-8 w-8 text-cyan-400" />
-                  <h3 className="mt-3 text-sm font-semibold text-white">No Worker Laptops Connected Yet</h3>
-                  <p className="mt-1 text-xs text-slate-400">
-                    Click <strong>Share Invite / QR</strong> in the top bar or launch SwarmHub on worker laptops and pick{" "}
-                    <strong>Join Swarm</strong>.
-                  </p>
-                </div>
-              ) : (
-                snap.laptops.map((l) => {
-                  const total = l.total_ram_mb || 16384;
-                  const free = l.free_ram_mb ?? 0;
-                  const usedPct = Math.max(5, Math.min(100, Math.round(((total - free) / total) * 100)));
-                  const lowRam = l.free_ram_mb !== null && l.free_ram_mb < (snap.pipeline?.config.reserveRamMb ?? 1536);
-                  return (
-                    <div key={l.laptop_id} className="rounded-2xl border border-slate-800 bg-[#0e1526] p-4">
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <div className="text-sm font-bold text-white">{l.laptop_id}</div>
-                          <div className="font-mono text-[11px] text-slate-400">
-                            {l.os || "unknown"} · {l.cpus || "?"} CPUs {l.github_login ? `· @${l.github_login}` : ""}
+        <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 p-6">
+          {error && (
+            <div
+              className="rounded-[12px] px-4 py-3 text-[13px]"
+              style={{
+                background: "var(--bg-cell)",
+                border: "0.5px solid var(--red)",
+                color: "var(--red-text)"
+              }}
+            >
+              {error}
+            </div>
+          )}
+          {actionMsg && (
+            <div
+              className="rounded-[12px] px-4 py-3 text-[13px]"
+              style={{
+                background: "var(--bg-cell)",
+                border: "0.5px solid var(--green)",
+                color: "var(--green-text)"
+              }}
+            >
+              {actionMsg}
+            </div>
+          )}
+
+          {/* TAB 1: MACHINES & AGENTS */}
+          {tab === "topology" && (
+            <div className="space-y-6">
+              <AppleSection title={`Connected Laptops (${snap.laptops.length})`}>
+                {snap.laptops.length === 0 ? (
+                  <div className="px-4 py-8 text-center text-[13px] text-[var(--label-2)]">
+                    No worker laptops connected yet. Choose <strong>Invite...</strong> in the toolbar to share a join code or QR.
+                  </div>
+                ) : (
+                  snap.laptops.map((l) => {
+                    const total = l.total_ram_mb || 16384;
+                    const free = l.free_ram_mb ?? 0;
+                    const usedPct = Math.max(4, Math.min(100, Math.round(((total - free) / total) * 100)));
+                    const lowRam =
+                      l.free_ram_mb !== null &&
+                      l.free_ram_mb < (snap.pipeline?.config.reserveRamMb ?? 1536);
+
+                    return (
+                      <div key={l.laptop_id} className="apple-list-row apple-list-row--stack">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-[14px] font-semibold text-[var(--label)]">
+                              {l.laptop_id}{" "}
+                              <span className="font-normal text-[12px] text-[var(--label-2)]">
+                                · {l.os || "unknown"} · {l.cpus || "?"} CPUs
+                                {l.github_login ? ` · @${l.github_login}` : ""}
+                              </span>
+                            </div>
+                            {l.detected_clis && l.detected_clis.length > 0 && (
+                              <div className="mt-0.5 font-mono text-[11px] text-[var(--label-2)]">
+                                CLIs: {l.detected_clis.join(", ")}
+                              </div>
+                            )}
+                          </div>
+                          <div className="text-right font-mono text-[12px]">
+                            <div style={{ color: lowRam ? "var(--red-text)" : "var(--green-text)" }}>
+                              {l.free_ram_mb !== null ? `${l.free_ram_mb} MB free` : "—"}
+                            </div>
+                            <div className="text-[11px] text-[var(--label-2)]">
+                              {l.active_subagents} active slots
+                            </div>
                           </div>
                         </div>
-                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-                          {l.active_subagents} active slots
-                        </span>
-                      </div>
-
-                      <div className="mt-4">
-                        <div className="flex justify-between text-[11px]">
-                          <span className="text-slate-400">Free RAM</span>
-                          <span className={`font-mono font-semibold ${lowRam ? "text-rose-400" : "text-emerald-300"}`}>
-                            {l.free_ram_mb !== null ? `${l.free_ram_mb} MB` : "—"}
-                          </span>
-                        </div>
-                        <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-800">
+                        <div className="h-1.5 overflow-hidden rounded-full" style={{ background: "var(--fill-2)" }}>
                           <div
-                            className={`h-full ${lowRam ? "bg-rose-500" : "bg-cyan-400"}`}
-                            style={{ width: `${usedPct}%` }}
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${usedPct}%`,
+                              background: lowRam ? "var(--red)" : "var(--accent)"
+                            }}
                           />
                         </div>
                       </div>
+                    );
+                  })
+                )}
+              </AppleSection>
 
-                      {l.detected_clis && l.detected_clis.length > 0 && (
-                        <div className="mt-3 flex flex-wrap gap-1.5">
-                          {l.detected_clis.map((cli) => (
-                            <span
-                              key={cli}
-                              className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300"
-                            >
-                              {cli}
-                            </span>
-                          ))}
-                        </div>
+              <div className="space-y-2">
+                <div className="apple-list-header">
+                  <span>Registered Agents ({snap.agents.length})</span>
+                </div>
+                <div className="apple-table-wrap overflow-x-auto">
+                  <table className="apple-table">
+                    <thead>
+                      <tr>
+                        <th>Agent</th>
+                        <th>Laptop</th>
+                        <th>Role</th>
+                        <th>Status</th>
+                        <th>Task</th>
+                        <th>Scope</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {snap.agents.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="text-center text-[var(--label-2)]">
+                            No agents registered yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        snap.agents.map((a) => (
+                          <tr key={a.agent_id}>
+                            <td className="font-mono text-[12px] text-[var(--accent-text)]">{a.agent_id}</td>
+                            <td>{a.laptop_id}</td>
+                            <td>{a.role}</td>
+                            <td>
+                              <StatusDot tone={agentTone(a.status)} label={a.status} />
+                            </td>
+                            <td className="font-mono text-[12px] text-[var(--label-2)]">
+                              {a.current_task_id || "—"}
+                            </td>
+                            <td className="font-mono text-[12px] text-[var(--label-2)]">
+                              {a.allowed_paths.join(", ")}
+                            </td>
+                          </tr>
+                        ))
                       )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            <div className="overflow-hidden rounded-2xl border border-slate-800 bg-[#0e1526]">
-              <div className="border-b border-slate-800 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Registered Swarm Agents ({snap.agents.length})
+                    </tbody>
+                  </table>
+                </div>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-800 bg-[#090d16] text-slate-400">
+            </div>
+          )}
+
+          {/* TAB 2: TASKS & LOCKS */}
+          {tab === "tasks" && (
+            <div className="space-y-6">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[18px] font-semibold text-[var(--label)]">Task Board</h2>
+                <button
+                  type="button"
+                  onClick={() => setNewTaskOpen(true)}
+                  className="apple-btn apple-btn--prominent"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>New Task...</span>
+                </button>
+              </div>
+
+              <div className="apple-table-wrap overflow-x-auto">
+                <table className="apple-table">
+                  <thead>
                     <tr>
-                      <th className="px-4 py-2.5">Agent ID</th>
-                      <th className="px-4 py-2.5">Laptop</th>
-                      <th className="px-4 py-2.5">Role</th>
-                      <th className="px-4 py-2.5">Status</th>
-                      <th className="px-4 py-2.5">Current Task</th>
-                      <th className="px-4 py-2.5">Allowed Paths</th>
+                      <th>Title</th>
+                      <th>Status</th>
+                      <th>Role &amp; Scopes</th>
+                      <th>Holder / PR</th>
+                      <th className="text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/70">
-                    {snap.agents.map((a) => (
-                      <tr key={a.agent_id} className="hover:bg-slate-900/40">
-                        <td className="px-4 py-2.5 font-mono text-cyan-300">{a.agent_id}</td>
-                        <td className="px-4 py-2.5 text-slate-300">{a.laptop_id}</td>
-                        <td className="px-4 py-2.5 text-slate-300">{a.role}</td>
-                        <td className="px-4 py-2.5">
-                          <span
-                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                              a.status === "ONLINE" || a.status === "IDLE"
-                                ? "bg-emerald-500/15 text-emerald-300"
-                                : a.status === "BUSY"
-                                  ? "bg-cyan-500/15 text-cyan-300"
-                                  : "bg-rose-500/15 text-rose-300"
-                            }`}
-                          >
-                            {a.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-2.5 font-mono text-slate-400">{a.current_task_id || "—"}</td>
-                        <td className="px-4 py-2.5 font-mono text-[11px] text-slate-400">
-                          {a.allowed_paths.join(", ")}
+                  <tbody>
+                    {allTasks.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-[var(--label-2)]">
+                          No tasks created yet. Click <strong>New Task...</strong> or start the Orchestrator.
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      allTasks.map((t) => (
+                        <tr key={t.task_id}>
+                          <td>
+                            <div className="font-medium text-[var(--label)]">{t.title}</div>
+                            <div className="font-mono text-[11px] text-[var(--label-2)]">
+                              {t.task_id} · {t.priority}
+                            </div>
+                          </td>
+                          <td>
+                            <StatusDot
+                              tone={
+                                t.status === "MERGED"
+                                  ? "ok"
+                                  : t.status === "CLAIMED" || t.status === "READY_FOR_MERGE"
+                                    ? "busy"
+                                    : t.status === "KILLED"
+                                      ? "error"
+                                      : "idle"
+                              }
+                              label={t.status}
+                            />
+                          </td>
+                          <td>
+                            <div>{t.owner_role}</div>
+                            <div className="font-mono text-[11px] text-[var(--label-2)]">
+                              {t.scope_paths.join(", ")}
+                            </div>
+                          </td>
+                          <td className="font-mono text-[12px]">
+                            <div className="text-[var(--label-2)]">{t.claimed_by || "unassigned"}</div>
+                            {t.pr_url && (
+                              <button
+                                type="button"
+                                onClick={() => void openExternalUrl(t.pr_url!)}
+                                className="inline-flex items-center gap-1 text-[var(--accent-text)] hover:underline"
+                              >
+                                PR #{t.pr_number} <ExternalLink className="h-3 w-3" />
+                              </button>
+                            )}
+                          </td>
+                          <td className="text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              {t.status === "OPEN" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void runAction(async () => {
+                                      const res = await controlApi.dispatchTask({ taskId: t.task_id });
+                                      notify(`Dispatched ${res.jobId} to ${res.targetAgentId}`);
+                                    })
+                                  }
+                                  className="apple-btn apple-btn--tinted"
+                                >
+                                  Dispatch
+                                </button>
+                              )}
+                              {t.status !== "KILLED" && t.status !== "MERGED" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void runAction(async () => {
+                                        await controlApi.redoTask(t.task_id, "Re-run requested by Host.");
+                                        notify(`Triggered redo for ${t.task_id}`);
+                                      })
+                                    }
+                                    className="apple-btn apple-btn--neutral"
+                                  >
+                                    Redo
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void runAction(async () => {
+                                        await controlApi.killTask(t.task_id, "Killed from Host UI");
+                                        notify(`Killed ${t.task_id}`);
+                                      })
+                                    }
+                                    className="apple-btn apple-btn--destructive"
+                                  >
+                                    Kill
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
-            </div>
-          </div>
-        )}
 
-        {/* TAB 2: TASKS & LOCKS */}
-        {tab === "tasks" && (
-          <div className="space-y-5">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-white">Task Board</h2>
-              <button
-                onClick={() => setShowNewTask((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-300"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Create Task
-              </button>
-            </div>
-
-            {showNewTask && (
-              <div className="grid gap-3 rounded-2xl border border-cyan-500/30 bg-[#0e1526] p-4 sm:grid-cols-2">
-                <input
-                  type="text"
-                  placeholder="Task Title (e.g. Build Login API)"
-                  value={taskTitle}
-                  onChange={(e) => setTaskTitle(e.target.value)}
-                  className="rounded-xl border border-slate-800 bg-[#090d16] px-3 py-2 text-xs text-white"
-                />
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    placeholder="Role (frontend/backend)"
-                    value={taskRole}
-                    onChange={(e) => setTaskRole(e.target.value)}
-                    className="flex-1 rounded-xl border border-slate-800 bg-[#090d16] px-3 py-2 text-xs text-white"
-                  />
-                  <select
-                    value={taskPriority}
-                    onChange={(e) => setTaskPriority(e.target.value as typeof taskPriority)}
-                    className="rounded-xl border border-slate-800 bg-[#090d16] px-3 py-2 text-xs text-white"
-                  >
-                    {["CRITICAL", "HIGH", "MEDIUM", "LOW"].map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <input
-                  type="text"
-                  placeholder="Scope paths (comma-separated globs, e.g. packages/auth/**)"
-                  value={taskScopes}
-                  onChange={(e) => setTaskScopes(e.target.value)}
-                  className="rounded-xl border border-slate-800 bg-[#090d16] px-3 py-2 font-mono text-xs text-white sm:col-span-2"
-                />
-                <textarea
-                  rows={2}
-                  placeholder="Task description & acceptance criteria..."
-                  value={taskDesc}
-                  onChange={(e) => setTaskDesc(e.target.value)}
-                  className="rounded-xl border border-slate-800 bg-[#090d16] px-3 py-2 text-xs text-white sm:col-span-2"
-                />
-                <div className="flex justify-end gap-2 sm:col-span-2">
-                  <button
-                    onClick={() => setShowNewTask(false)}
-                    className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={handleCreateTask}
-                    className="rounded-lg bg-cyan-400 px-4 py-1.5 text-xs font-bold text-slate-950"
-                  >
-                    Save Task
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="overflow-hidden rounded-2xl border border-slate-800 bg-[#0e1526]">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-800 bg-[#090d16] text-slate-400">
-                  <tr>
-                    <th className="px-4 py-2.5">Task</th>
-                    <th className="px-4 py-2.5">Status</th>
-                    <th className="px-4 py-2.5">Role &amp; Scopes</th>
-                    <th className="px-4 py-2.5">Holder / PR</th>
-                    <th className="px-4 py-2.5 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/70">
-                  {allTasks.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
-                        No tasks created yet. Create tasks manually or start the Orchestrator AI.
-                      </td>
-                    </tr>
-                  ) : (
-                    allTasks.map((t) => (
-                      <tr key={t.task_id} className="hover:bg-slate-900/40">
-                        <td className="px-4 py-3">
-                          <div className="font-semibold text-white">{t.title}</div>
-                          <div className="font-mono text-[10px] text-slate-500">
-                            {t.task_id} · {t.priority}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
-                            {t.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="text-slate-300">{t.owner_role}</div>
-                          <div className="font-mono text-[10px] text-slate-500">{t.scope_paths.join(", ")}</div>
-                        </td>
-                        <td className="px-4 py-3 font-mono text-[11px] text-slate-300">
-                          <div>{t.claimed_by || "unassigned"}</div>
-                          {t.pr_url && (
-                            <button
-                              onClick={() => void openExternalUrl(t.pr_url!)}
-                              className="inline-flex items-center gap-1 text-cyan-400 hover:underline"
-                            >
-                              PR #{t.pr_number} <ExternalLink className="h-3 w-3" />
-                            </button>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex gap-1.5">
-                            {t.status === "OPEN" && (
-                              <button
-                                onClick={() =>
-                                  void runAction(async () => {
-                                    const res = await controlApi.dispatchTask({ taskId: t.task_id });
-                                    notify(`Dispatched ${res.jobId} to ${res.targetAgentId}`);
-                                  })
-                                }
-                                className="rounded-lg bg-cyan-500/20 px-2.5 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/30"
-                              >
-                                Dispatch
-                              </button>
-                            )}
-                            {t.status !== "KILLED" && t.status !== "MERGED" && (
-                              <>
-                                <button
-                                  onClick={() =>
-                                    void runAction(async () => {
-                                      await controlApi.redoTask(t.task_id, "Re-run requested by Host.");
-                                      notify(`Triggered redo for ${t.task_id}`);
-                                    })
-                                  }
-                                  className="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:text-white"
-                                >
-                                  Redo
-                                </button>
-                                <button
-                                  onClick={() =>
-                                    void runAction(async () => {
-                                      await controlApi.killTask(t.task_id, "Killed from Host UI");
-                                      notify(`Killed ${t.task_id}`);
-                                    })
-                                  }
-                                  className="rounded-lg border border-rose-500/40 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/20"
-                                  title="Kill task"
-                                >
-                                  <Skull className="h-3 w-3" />
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Active Locks */}
-            <div className="overflow-hidden rounded-2xl border border-slate-800 bg-[#0e1526]">
-              <div className="flex items-center gap-2 border-b border-slate-800 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                <Lock className="h-3.5 w-3.5 text-amber-400" />
-                <span>Active File / Scope Locks ({snap.active_locks.length})</span>
-              </div>
-              <div className="p-4 text-xs">
+              <AppleSection title={`Active File Locks (${snap.active_locks.length})`}>
                 {snap.active_locks.length === 0 ? (
-                  <span className="text-slate-500">No active scope locks.</span>
+                  <div className="px-4 py-4 text-[13px] text-[var(--label-2)]">No active scope locks.</div>
                 ) : (
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {snap.active_locks.map((lk) => (
-                      <div key={lk.lock_id} className="rounded-xl border border-slate-800 bg-[#090d16] p-3">
-                        <div className="font-mono text-cyan-300">{lk.path_pattern}</div>
-                        <div className="mt-1 text-[11px] text-slate-400">
-                          Holder: {lk.agent_id} ({lk.laptop_id}) · {lk.reason}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                  snap.active_locks.map((lk) => (
+                    <AppleRow
+                      key={lk.lock_id}
+                      label={<code className="text-[13px]">{lk.path_pattern}</code>}
+                      subtitle={`${lk.agent_id} (${lk.laptop_id}) · ${lk.reason}`}
+                    />
+                  ))
                 )}
-              </div>
+              </AppleSection>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* TAB 3: PRS & JUDGES */}
-        {tab === "judges" && (
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-[#0e1526] p-4">
-              <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                <GitPullRequest className="h-4 w-4 text-cyan-400" />
-                <span>Pull Requests &amp; Remote Judge Panels</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="number"
-                  min={1}
-                  value={judgePrNum}
-                  onChange={(e) => setJudgePrNum(e.target.value)}
-                  className="w-24 rounded-lg border border-slate-700 bg-[#090d16] px-2.5 py-1.5 font-mono text-xs text-white"
-                  placeholder="PR #"
-                />
-                <button
-                  onClick={() =>
-                    void runAction(async () => {
-                      await controlApi.launchJudges({ prNumber: Number(judgePrNum) });
-                      notify(`Launched remote judge panel for PR #${judgePrNum}`);
-                    })
+          {/* TAB 3: PULL REQUESTS & JUDGES */}
+          {tab === "judges" && (
+            <div className="space-y-6">
+              <AppleSection title="Remote Judge Panel">
+                <AppleRow
+                  label="Review Pull Request"
+                  subtitle="Dispatches read-only judges across online workers"
+                  trailing={
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        value={judgePrNum}
+                        onChange={(e) => setJudgePrNum(e.target.value)}
+                        aria-label="Pull Request Number"
+                        className="apple-field w-20 text-right font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void runAction(async () => {
+                            await controlApi.launchJudges({ prNumber: Number(judgePrNum) });
+                            notify(`Launched remote judge panel for PR #${judgePrNum}`);
+                          })
+                        }
+                        className="apple-btn apple-btn--prominent"
+                      >
+                        Run Judges
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRefreshPrs}
+                        disabled={loadingPrs}
+                        className="apple-btn apple-btn--neutral"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${loadingPrs ? "animate-spin" : ""}`} />
+                        <span>Fetch PRs</span>
+                      </button>
+                    </div>
                   }
-                  className="rounded-lg bg-cyan-400 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-300"
-                >
-                  Launch Remote Judges
-                </button>
-                <button
-                  onClick={handleRefreshPrs}
-                  disabled={loadingPrs}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:text-white"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${loadingPrs ? "animate-spin" : ""}`} />
-                  Fetch Open PRs
-                </button>
-              </div>
-            </div>
+                />
+              </AppleSection>
 
-            {prs.length > 0 && (
-              <div className="grid gap-3 md:grid-cols-2">
-                {prs.map((pr) => (
-                  <div key={pr.number} className="rounded-2xl border border-slate-800 bg-[#0e1526] p-4 text-xs">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-semibold text-white">
-                          #{pr.number} {pr.title}
-                        </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-slate-400">
-                          {pr.headRefName} · by @{pr.author}
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => void openExternalUrl(pr.url)}
-                        className="text-cyan-400 hover:text-cyan-300"
-                      >
-                        <ExternalLink className="h-4 w-4" />
-                      </button>
-                    </div>
-                    <div className="mt-3 flex gap-2">
-                      <button
-                        onClick={() =>
-                          void runAction(async () => {
-                            await controlApi.launchJudges({ prNumber: pr.number });
-                            notify(`Dispatched judges for PR #${pr.number}`);
-                          })
-                        }
-                        className="rounded-lg bg-cyan-500/20 px-2.5 py-1 font-semibold text-cyan-300 hover:bg-cyan-500/30"
-                      >
-                        Judge PR
-                      </button>
-                      <button
-                        onClick={() =>
-                          void runAction(async () => {
-                            await controlApi.mergePr({ pr_number: pr.number });
-                            notify(`Merged PR #${pr.number}`);
-                            handleRefreshPrs();
-                          })
-                        }
-                        className="rounded-lg bg-emerald-500 px-2.5 py-1 font-semibold text-slate-950 hover:bg-emerald-400"
-                      >
-                        Merge PR
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="rounded-2xl border border-slate-800 bg-[#0e1526] p-4">
-              <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Judge Review Runs ({snap.judge_runs.length})
-              </h3>
-              {snap.judge_runs.length === 0 ? (
-                <div className="text-xs text-slate-500">No judge runs dispatched yet.</div>
-              ) : (
-                <div className="space-y-2">
-                  {snap.judge_runs.map((jr) => (
-                    <div
-                      key={jr.run_id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#090d16] px-3.5 py-2.5 text-xs"
-                    >
-                      <div>
-                        <span className="font-semibold text-white">PR #{jr.pr_number}</span>{" "}
-                        <span className="text-cyan-300">· {jr.label}</span>{" "}
-                        <span className="font-mono text-[11px] text-slate-500">({jr.agent_id})</span>
-                      </div>
-                      <div className="flex items-center gap-2 font-mono">
-                        <span className="text-slate-400">{jr.status}</span>
-                        {jr.score !== null && (
-                          <span
-                            className={`rounded px-2 py-0.5 font-bold ${
-                              jr.passed ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"
-                            }`}
+              {prs.length > 0 && (
+                <AppleSection title={`Open Pull Requests (${prs.length})`}>
+                  {prs.map((pr) => (
+                    <AppleRow
+                      key={pr.number}
+                      label={`#${pr.number} ${pr.title}`}
+                      subtitle={`${pr.headRefName} · @${pr.author}`}
+                      trailing={
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void openExternalUrl(pr.url)}
+                            className="apple-btn apple-btn--plain"
+                            aria-label={`Open PR #${pr.number}`}
                           >
-                            {jr.score}/10
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runAction(async () => {
+                                await controlApi.launchJudges({ prNumber: pr.number });
+                                notify(`Dispatched judges for PR #${pr.number}`);
+                              })
+                            }
+                            className="apple-btn apple-btn--tinted"
+                          >
+                            Judge
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runAction(async () => {
+                                await controlApi.mergePr({ pr_number: pr.number });
+                                notify(`Merged PR #${pr.number}`);
+                                handleRefreshPrs();
+                              })
+                            }
+                            className="apple-btn apple-btn--prominent"
+                          >
+                            Merge
+                          </button>
+                        </div>
+                      }
+                    />
                   ))}
-                </div>
+                </AppleSection>
               )}
-            </div>
-          </div>
-        )}
 
-        {/* TAB 4: ORCHESTRATOR & DECISIONS */}
-        {tab === "orchestrator" && (
-          <div className="grid gap-5 lg:grid-cols-2">
-            {/* In-App Orchestrator + External IDE MCP */}
-            <div className="space-y-4 rounded-2xl border border-slate-800 bg-[#0e1526] p-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                  <Bot className="h-4 w-4 text-cyan-400" />
-                  <span>Hybrid Orchestrator Control</span>
-                </div>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
-                    host.orchestratorCli.running
-                      ? "bg-emerald-500/20 text-emerald-300"
-                      : "bg-slate-800 text-slate-400"
-                  }`}
-                >
-                  {host.orchestratorCli.running ? `RUNNING (${host.orchestratorCli.adapter})` : "IDLE"}
-                </span>
-              </div>
-
-              <div className="grid gap-2 sm:grid-cols-2 text-xs">
-                <select
-                  value={orchCli}
-                  onChange={(e) => setOrchCli(e.target.value as CliAdapterId)}
-                  className="rounded-xl border border-slate-800 bg-[#090d16] px-3 py-2 text-white"
-                >
-                  {["kiro-cli", "claude", "codex", "gemini", "cursor-agent", "opencode"].map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  placeholder="Model (optional)"
-                  value={orchModel}
-                  onChange={(e) => setOrchModel(e.target.value)}
-                  className="rounded-xl border border-slate-800 bg-[#090d16] px-3 py-2 text-white"
-                />
-                <textarea
-                  rows={2}
-                  placeholder="Optional instruction for Orchestrator CLI..."
-                  value={orchExtraPrompt}
-                  onChange={(e) => setOrchExtraPrompt(e.target.value)}
-                  className="rounded-xl border border-slate-800 bg-[#090d16] px-3 py-2 text-white sm:col-span-2"
-                />
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                {!host.orchestratorCli.running ? (
-                  <button
-                    onClick={() =>
-                      void runAction(async () => {
-                        await controlApi.startOrchestratorCli({
-                          adapter: orchCli,
-                          model: orchModel.trim() || undefined,
-                          extraPrompt: orchExtraPrompt.trim() || undefined
-                        });
-                        notify(`Started Orchestrator CLI (${orchCli})`);
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-400 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-300"
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    Start In-App Orchestrator
-                  </button>
+              <AppleSection title={`Judge Review Runs (${snap.judge_runs.length})`}>
+                {snap.judge_runs.length === 0 ? (
+                  <div className="px-4 py-5 text-center text-[13px] text-[var(--label-2)]">
+                    No judge runs dispatched yet.
+                  </div>
                 ) : (
-                  <button
-                    onClick={() =>
-                      void runAction(async () => {
-                        await controlApi.stopOrchestratorCli();
-                        notify("Stopped Orchestrator CLI.");
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500 px-3.5 py-2 text-xs font-bold text-white"
-                  >
-                    <Square className="h-3.5 w-3.5 fill-current" />
-                    Stop Orchestrator
-                  </button>
+                  snap.judge_runs.map((jr) => (
+                    <AppleRow
+                      key={jr.run_id}
+                      label={`PR #${jr.pr_number} · ${jr.label}`}
+                      subtitle={jr.agent_id}
+                      trailing={
+                        <div className="flex items-center gap-3">
+                          <StatusDot
+                            tone={jr.passed === true ? "ok" : jr.passed === false ? "error" : "busy"}
+                            label={jr.score !== null ? `${jr.score}/10` : jr.status}
+                          />
+                        </div>
+                      }
+                    />
+                  ))
                 )}
-
-                <button
-                  onClick={() =>
-                    void runAction(async () => {
-                      const ides: ExternalIdeId[] = ["kiro", "claude", "cursor", "antigravity"];
-                      const res = await controlApi.writeMcpConfigs(ides);
-                      notify(`Wrote MCP config files: ${res.written.length}`);
-                    })
-                  }
-                  className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:text-white"
-                >
-                  Write External IDE MCP Configs
-                </button>
-              </div>
-
-              <TerminalFeed logs={mergedOrchLogs} title="Orchestrator CLI Output" heightClass="h-64" />
+              </AppleSection>
             </div>
+          )}
 
-            {/* Decision Inbox */}
-            <div className="space-y-4 rounded-2xl border border-slate-800 bg-[#0e1526] p-4">
-              <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                <MessageSquare className="h-4 w-4 text-amber-400" />
-                <span>Worker Decision Inbox ({snap.open_decisions.length})</span>
-              </div>
-
-              {snap.open_decisions.length === 0 ? (
-                <div className="flex h-48 flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-[#090d16] text-xs text-slate-500">
-                  <CheckCircle2 className="mb-2 h-6 w-6 text-emerald-500/60" />
-                  All worker questions are resolved.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {snap.open_decisions.map((dec) => (
-                    <div key={dec.decision_id} className="rounded-xl border border-amber-500/30 bg-[#090d16] p-3.5 text-xs">
-                      <div className="flex justify-between font-mono text-[11px] text-amber-300">
-                        <span>{dec.from_agent_id} → {dec.target}</span>
-                        <span>{dec.decision_id}</span>
-                      </div>
-                      <ul className="mt-2 space-y-1 text-slate-200">
-                        {dec.questions.map((q) => (
-                          <li key={q.id}>
-                            <span className="font-mono text-cyan-300">{q.id}.</span> {q.question}{" "}
-                            <span className="text-slate-500">[{q.expected_format}]</span>
-                          </li>
+          {/* TAB 4: ORCHESTRATOR & DECISIONS */}
+          {tab === "orchestrator" && (
+            <div className="grid gap-6 lg:grid-cols-2">
+              <div className="space-y-4">
+                <AppleSection
+                  title="In-App Orchestrator"
+                  action={
+                    <StatusDot
+                      tone={host.orchestratorCli.running ? "ok" : "idle"}
+                      label={host.orchestratorCli.running ? `Running (${host.orchestratorCli.adapter})` : "Idle"}
+                    />
+                  }
+                >
+                  <AppleRow
+                    label="CLI Adapter"
+                    trailing={
+                      <select
+                        value={orchCli}
+                        onChange={(e) => setOrchCli(e.target.value as CliAdapterId)}
+                        className="apple-select w-44"
+                      >
+                        {["kiro-cli", "claude", "codex", "gemini", "cursor-agent", "opencode"].map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
                         ))}
-                      </ul>
-                      <div className="mt-3 flex gap-2">
-                        <input
-                          type="text"
-                          placeholder="e.g. 1 yes / 2 jwt"
-                          value={decisionAnswers[dec.decision_id] || ""}
-                          onChange={(e) =>
-                            setDecisionAnswers({ ...decisionAnswers, [dec.decision_id]: e.target.value })
-                          }
-                          className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-white"
-                        />
-                        <button
-                          onClick={() =>
-                            void runAction(async () => {
-                              const ans = decisionAnswers[dec.decision_id] || "";
-                              if (!ans.trim()) return;
-                              await controlApi.answerDecision(dec.decision_id, ans.trim());
-                              notify(`Answered ${dec.decision_id}`);
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950"
-                        >
-                          <Send className="h-3 w-3" />
-                          Reply
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 5: LIVE LOGS, FACTS & PIPELINE */}
-        {tab === "logs" && (
-          <div className="space-y-5">
-            <TerminalFeed logs={mergedLogs} title="All Worker Slots Telemetry" heightClass="h-72" />
-
-            <div className="grid gap-5 lg:grid-cols-2">
-              <div className="space-y-3 rounded-2xl border border-slate-800 bg-[#0e1526] p-4 text-xs">
-                <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                  <Database className="h-4 w-4 text-cyan-400" />
-                  <span>Canonical Facts Registry (v{snap.contest_state.facts_version})</span>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <input
-                    type="text"
-                    placeholder="Namespace (e.g. spec)"
-                    value={factNs}
-                    onChange={(e) => setFactNs(e.target.value)}
-                    className="rounded-lg border border-slate-800 bg-[#090d16] px-2.5 py-1.5 text-white"
+                      </select>
+                    }
                   />
-                  <input
-                    type="text"
-                    placeholder="Key (e.g. api_port)"
-                    value={factKey}
-                    onChange={(e) => setFactKey(e.target.value)}
-                    className="rounded-lg border border-slate-800 bg-[#090d16] px-2.5 py-1.5 text-white"
+                  <AppleRow
+                    label="Model"
+                    trailing={
+                      <input
+                        type="text"
+                        placeholder="Default"
+                        value={orchModel}
+                        onChange={(e) => setOrchModel(e.target.value)}
+                        className="apple-field w-44"
+                      />
+                    }
                   />
-                  <input
-                    type="text"
-                    placeholder="Value"
-                    value={factVal}
-                    onChange={(e) => setFactVal(e.target.value)}
-                    className="rounded-lg border border-slate-800 bg-[#090d16] px-2.5 py-1.5 text-white"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Rationale"
-                    value={factReason}
-                    onChange={(e) => setFactReason(e.target.value)}
-                    className="rounded-lg border border-slate-800 bg-[#090d16] px-2.5 py-1.5 text-white"
-                  />
-                </div>
-                <button
-                  onClick={() =>
-                    void runAction(async () => {
-                      if (!factKey.trim()) return;
-                      await controlApi.setFact({
-                        namespace: factNs.trim() || "spec",
-                        key: factKey.trim(),
-                        value: factVal.trim(),
-                        rationale: factReason.trim() || "Updated from Host UI"
-                      });
-                      setFactKey("");
-                      setFactVal("");
-                      setFactReason("");
-                      notify("Canonical fact published.");
-                    })
-                  }
-                  className="rounded-lg bg-cyan-400 px-3 py-1.5 font-bold text-slate-950"
-                >
-                  Publish Fact
-                </button>
-              </div>
-
-              {activePipeline && (
-                <div className="space-y-3 rounded-2xl border border-slate-800 bg-[#0e1526] p-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-white">Live Pipeline Settings</span>
+                  <div className="apple-list-row apple-list-row--stack">
+                    <span className="text-[13px] font-medium text-[var(--label)]">Additional Prompt</span>
+                    <textarea
+                      rows={2}
+                      placeholder="Optional instruction..."
+                      value={orchExtraPrompt}
+                      onChange={(e) => setOrchExtraPrompt(e.target.value)}
+                      className="apple-textarea"
+                    />
+                  </div>
+                  <div className="apple-list-row flex-wrap gap-2">
+                    {!host.orchestratorCli.running ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void runAction(async () => {
+                            await controlApi.startOrchestratorCli({
+                              adapter: orchCli,
+                              model: orchModel.trim() || undefined,
+                              extraPrompt: orchExtraPrompt.trim() || undefined
+                            });
+                            notify(`Started Orchestrator CLI (${orchCli})`);
+                          })
+                        }
+                        className="apple-btn apple-btn--prominent"
+                      >
+                        Start Orchestrator
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void runAction(async () => {
+                            await controlApi.stopOrchestratorCli();
+                            notify("Stopped Orchestrator CLI.");
+                          })
+                        }
+                        className="apple-btn apple-btn--destructive-fill"
+                      >
+                        Stop Orchestrator
+                      </button>
+                    )}
                     <button
+                      type="button"
                       onClick={() =>
                         void runAction(async () => {
-                          await controlApi.updatePipeline({ config: activePipeline });
-                          setDraftPipeline(null);
-                          notify("Pipeline settings updated live.");
+                          const ides: ExternalIdeId[] = ["kiro", "claude", "cursor", "antigravity"];
+                          const res = await controlApi.writeMcpConfigs(ides);
+                          notify(`Updated ${res.written.length} IDE MCP config files.`);
                         })
                       }
-                      className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950"
+                      className="apple-btn apple-btn--neutral"
                     >
-                      Save Pipeline
+                      Write IDE MCP Configs
                     </button>
                   </div>
-                  <PipelineEditor value={activePipeline} onChange={setDraftPipeline} />
-                </div>
-              )}
+                </AppleSection>
+
+                <TerminalFeed logs={mergedOrchLogs} title="Orchestrator Output" heightClass="h-60" />
+              </div>
+
+              <div className="space-y-4">
+                <AppleSection title={`Decision Inbox (${snap.open_decisions.length})`}>
+                  {snap.open_decisions.length === 0 ? (
+                    <div className="px-4 py-12 text-center text-[13px] text-[var(--label-2)]">
+                      No open questions from workers.
+                    </div>
+                  ) : (
+                    snap.open_decisions.map((dec) => (
+                      <div key={dec.decision_id} className="apple-list-row apple-list-row--stack">
+                        <div className="flex justify-between text-[12px] text-[var(--label-2)]">
+                          <span className="font-medium text-[var(--label)]">
+                            {dec.from_agent_id} → {dec.target}
+                          </span>
+                          <span className="font-mono">{dec.decision_id}</span>
+                        </div>
+                        <ul className="space-y-1 text-[13px] text-[var(--label)]">
+                          {dec.questions.map((q) => (
+                            <li key={q.id}>
+                              <span className="font-mono text-[var(--accent-text)]">{q.id}.</span> {q.question}{" "}
+                              <span className="text-[11px] text-[var(--label-2)]">[{q.expected_format}]</span>
+                            </li>
+                          ))}
+                        </ul>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            placeholder="1 yes / 2 jwt"
+                            value={decisionAnswers[dec.decision_id] || ""}
+                            onChange={(e) =>
+                              setDecisionAnswers({ ...decisionAnswers, [dec.decision_id]: e.target.value })
+                            }
+                            className="apple-field flex-1"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void runAction(async () => {
+                                const ans = decisionAnswers[dec.decision_id] || "";
+                                if (!ans.trim()) return;
+                                await controlApi.answerDecision(dec.decision_id, ans.trim());
+                                notify(`Answered ${dec.decision_id}`);
+                              })
+                            }
+                            className="apple-btn apple-btn--prominent"
+                          >
+                            Reply
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </AppleSection>
+              </div>
             </div>
+          )}
+
+          {/* TAB 5: LOGS & PIPELINE */}
+          {tab === "logs" && (
+            <div className="space-y-6">
+              <TerminalFeed logs={mergedLogs} title="Worker Slots Telemetry" heightClass="h-64" />
+
+              <div className="grid gap-6 lg:grid-cols-2">
+                <AppleSection title={`Canonical Facts (v${snap.contest_state.facts_version})`}>
+                  <div className="apple-list-row apple-list-row--stack">
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        placeholder="Namespace (spec)"
+                        value={factNs}
+                        onChange={(e) => setFactNs(e.target.value)}
+                        className="apple-field"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Key (api_port)"
+                        value={factKey}
+                        onChange={(e) => setFactKey(e.target.value)}
+                        className="apple-field"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Value"
+                        value={factVal}
+                        onChange={(e) => setFactVal(e.target.value)}
+                        className="apple-field"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Rationale"
+                        value={factReason}
+                        onChange={(e) => setFactReason(e.target.value)}
+                        className="apple-field"
+                      />
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void runAction(async () => {
+                            if (!factKey.trim()) return;
+                            await controlApi.setFact({
+                              namespace: factNs.trim() || "spec",
+                              key: factKey.trim(),
+                              value: factVal.trim(),
+                              rationale: factReason.trim() || "Updated from Host"
+                            });
+                            setFactKey("");
+                            setFactVal("");
+                            setFactReason("");
+                            notify("Canonical fact published.");
+                          })
+                        }
+                        className="apple-btn apple-btn--prominent"
+                      >
+                        Publish Fact
+                      </button>
+                    </div>
+                  </div>
+                </AppleSection>
+
+                {activePipeline && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[14px] font-semibold text-[var(--label)]">Live Pipeline</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void runAction(async () => {
+                            await controlApi.updatePipeline({ config: activePipeline });
+                            setDraftPipeline(null);
+                            notify("Pipeline updated.");
+                          })
+                        }
+                        className="apple-btn apple-btn--prominent"
+                      >
+                        Save Changes
+                      </button>
+                    </div>
+                    <PipelineEditor value={activePipeline} onChange={setDraftPipeline} />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* New Task Sheet */}
+      <AppleSheet
+        open={newTaskOpen}
+        onClose={() => setNewTaskOpen(false)}
+        title="New Task"
+        subtitle="Create a scoped subtask on the shared Swarm Board"
+        maxWidth="max-w-lg"
+      >
+        <AppleSection>
+          <AppleRow
+            label="Title"
+            trailing={
+              <input
+                type="text"
+                placeholder="Build Auth API"
+                value={taskTitle}
+                onChange={(e) => setTaskTitle(e.target.value)}
+                className="apple-field w-64"
+              />
+            }
+          />
+          <AppleRow
+            label="Owner Role"
+            trailing={
+              <input
+                type="text"
+                placeholder="frontend"
+                value={taskRole}
+                onChange={(e) => setTaskRole(e.target.value)}
+                className="apple-field w-44"
+              />
+            }
+          />
+          <AppleRow
+            label="Priority"
+            trailing={
+              <select
+                value={taskPriority}
+                onChange={(e) => setTaskPriority(e.target.value as typeof taskPriority)}
+                className="apple-select w-36"
+              >
+                {["CRITICAL", "HIGH", "MEDIUM", "LOW"].map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            }
+          />
+          <AppleRow
+            label="Scope Globs"
+            trailing={
+              <input
+                type="text"
+                placeholder="src/**"
+                value={taskScopes}
+                onChange={(e) => setTaskScopes(e.target.value)}
+                className="apple-field w-64 font-mono text-[12px]"
+              />
+            }
+          />
+          <div className="apple-list-row apple-list-row--stack">
+            <span className="text-[14px] font-medium text-[var(--label)]">Description</span>
+            <textarea
+              rows={3}
+              placeholder="Acceptance criteria & notes..."
+              value={taskDesc}
+              onChange={(e) => setTaskDesc(e.target.value)}
+              className="apple-textarea"
+            />
           </div>
-        )}
-      </main>
+        </AppleSection>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setNewTaskOpen(false)}
+            className="apple-btn apple-btn--neutral"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleCreateTask}
+            disabled={!taskTitle.trim()}
+            className="apple-btn apple-btn--prominent"
+          >
+            Save Task
+          </button>
+        </div>
+      </AppleSheet>
 
       <InviteModal
         open={inviteOpen}

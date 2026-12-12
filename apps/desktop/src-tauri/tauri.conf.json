@@ -12,12 +12,11 @@
   "app": {
     "windows": [
       {
-        "title": "SwarmHub — Multi-Laptop AI Mission Control",
+        "title": "SwarmHub",
         "width": 1320,
         "height": 860,
         "minWidth": 1024,
         "minHeight": 680,
-        "backgroundColor": "#090d16",
         "resizable": true
       }
     ],
