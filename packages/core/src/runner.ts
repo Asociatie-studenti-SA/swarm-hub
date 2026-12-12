@@ -9,6 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { configureClientMcpFiles } from "./autoconfig.js";
 import { buildCliInvocation } from "./cli-adapters.js";
 import { verifyJobSignature } from "./pairing.js";
+import { expandHomePath } from "./paths.js";
 import type { CliAdapterId, RunnerLogEntry } from "./types.js";
 
 const execFileAsync = promisify(execFile);
@@ -95,7 +96,7 @@ export class SwarmWorkerRunner extends EventEmitter {
     super();
     this.cfg = cfg;
     const repoName = this.deriveRepoDirName(cfg.repoUrl);
-    const workRoot = path.resolve(cfg.workDir);
+    const workRoot = path.resolve(expandHomePath(cfg.workDir));
     fs.mkdirSync(workRoot, { recursive: true });
     this.repoDir = fs.existsSync(path.join(workRoot, ".git")) ? workRoot : path.join(workRoot, repoName);
     this.wtRoot = path.join(path.dirname(this.repoDir), `wt-${path.basename(this.repoDir)}`);

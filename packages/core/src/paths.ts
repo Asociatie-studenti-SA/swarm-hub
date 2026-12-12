@@ -1,3 +1,18 @@
+import os from "node:os";
+import path from "node:path";
+
+/**
+ * Expands a leading `~` or `~/` / `~\` to the current user's home directory.
+ */
+export function expandHomePath(input: string): string {
+  const trimmed = input.trim();
+  if (trimmed === "~") return os.homedir();
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    return path.join(os.homedir(), trimmed.slice(2));
+  }
+  return trimmed;
+}
+
 /**
  * Cross-platform POSIX path normalization, glob matching, glob-vs-glob intersection,
  * and RBAC containment helpers. Zero external dependencies.

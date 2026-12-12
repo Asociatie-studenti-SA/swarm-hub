@@ -10,6 +10,7 @@ import { startDiscoveryResponder, scanLanHubs, type DiscoveryHandle } from "./di
 import { detectGhUser, runDoctor } from "./doctor.js";
 import { createGitHubRepo, fetchGitHubReadme, listUserGitHubRepos } from "./github.js";
 import { decodeInviteCode, timingSafeMatch } from "./pairing.js";
+import { expandHomePath } from "./paths.js";
 import { SwarmWorkerRunner } from "./runner.js";
 import { startHubServer, type RunningHubServer } from "./server.js";
 import {
@@ -265,7 +266,7 @@ export async function startControlServer(cfg: ControlServerConfig) {
         const body = await readJsonBody<{ repoUrl?: string; localPath?: string }>(req);
         let content = "";
         if (body.localPath) {
-          const p = path.join(body.localPath, "README.md");
+          const p = path.join(expandHomePath(body.localPath), "README.md");
           if (fs.existsSync(p)) {
             content = fs.readFileSync(p, "utf8");
           }
@@ -279,11 +280,12 @@ export async function startControlServer(cfg: ControlServerConfig) {
 
       if (pathname === "/control/local/git-info" && req.method === "POST") {
         const body = await readJsonBody<{ localPath: string }>(req);
+        const resolvedLocal = expandHomePath(body.localPath);
         let remoteUrl = "";
         let readmeContent = "";
         try {
           const { stdout } = await execFileAsync("git", ["remote", "get-url", "origin"], {
-            cwd: body.localPath,
+            cwd: resolvedLocal,
             windowsHide: true,
             timeout: 3000
           });
@@ -291,7 +293,7 @@ export async function startControlServer(cfg: ControlServerConfig) {
         } catch {
           // ignore
         }
-        const readmeFile = path.join(body.localPath, "README.md");
+        const readmeFile = path.join(resolvedLocal, "README.md");
         if (fs.existsSync(readmeFile)) {
           readmeContent = fs.readFileSync(readmeFile, "utf8");
         }
@@ -301,7 +303,11 @@ export async function startControlServer(cfg: ControlServerConfig) {
 
       // ---- Host Lifecycle ----
       if (pathname === "/control/host/start" && req.method === "POST") {
-        const opts = await readJsonBody<HostStartOptions>(req);
+        const rawOpts = await readJsonBody<HostStartOptions>(req);
+        const opts: HostStartOptions = {
+          ...rawOpts,
+          localRepoPath: rawOpts.localRepoPath ? expandHomePath(rawOpts.localRepoPath) : undefined
+        };
         await stopWorker();
         await stopHost();
 
@@ -517,7 +523,7 @@ export async function startControlServer(cfg: ControlServerConfig) {
             role: grant.assigned_role,
             allowedPaths: grant.allowed_paths,
             repoUrl: grant.repo_url || decoded.repo || "",
-            workDir: opts.workDir,
+            workDir: expandHomePath(opts.workDir),
             cliAdapter: opts.cliAdapter,
             customCliCommand: opts.customCliCommand,
             defaultModel: opts.model,

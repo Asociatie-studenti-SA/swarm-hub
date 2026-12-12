@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import net from "node:net";
 import os from "node:os";
+import { expandHomePath } from "./paths.js";
 import type { NetworkInterfacesSummary, SshTunnelConfig } from "./types.js";
 
 /**
@@ -218,7 +219,7 @@ export function buildSshReverseArgs(cfg: SshTunnelConfig, localPort: number): st
     args.push("-p", String(cfg.port));
   }
   if (cfg.keyPath && cfg.keyPath.trim()) {
-    args.push("-i", cfg.keyPath.trim());
+    args.push("-i", expandHomePath(cfg.keyPath));
   }
   args.push("-R", `${remoteBind}:${remotePort}:127.0.0.1:${localPort}`);
   args.push(validateSshTarget(cfg));
@@ -249,7 +250,7 @@ export function buildSshLocalArgs(cfg: SshTunnelConfig, localForwardPort: number
     args.push("-p", String(cfg.port));
   }
   if (cfg.keyPath && cfg.keyPath.trim()) {
-    args.push("-i", cfg.keyPath.trim());
+    args.push("-i", expandHomePath(cfg.keyPath));
   }
   args.push("-L", `127.0.0.1:${localForwardPort}:127.0.0.1:${remoteHubPort}`);
   args.push(validateSshTarget(cfg));
